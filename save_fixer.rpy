@@ -24,7 +24,8 @@ label _save_fixer_load_failed:
 init python:
     import os
     import re
-    import sys
+    import zipfile
+    import zlib
 
     try:
         _SAVE_FIXER_STR_TYPES = (basestring,)
@@ -33,7 +34,6 @@ init python:
         _SAVE_FIXER_STR_TYPES = (str,)
         _SAVE_FIXER_TEXT_TYPE = str
 
-    _save_fixer_prev_load_failed_label = config.load_failed_label
     config.load_failed_label = "_save_fixer_load_failed"
     _save_fixer_in_recovery = False
 
@@ -190,11 +190,14 @@ init python:
         for seq in index["seq_by_file"].values():
             seq.sort(key=lambda e: e["line"])
         for seq in index["seq_by_base"].values():
-            seq.sort(key=lambda e: e["line"])
+            seq.sort(key=lambda e: (e["file"], e["line"]))
 
         for seq in index["seq_by_file"].values():
             for pos, entry in enumerate(seq):
                 entry["_pos"] = pos
+        for seq in index["seq_by_base"].values():
+            for pos, entry in enumerate(seq):
+                entry["_base_pos"] = pos
 
         return index
 
@@ -217,15 +220,16 @@ init python:
                     next_ctx.append(item)
         return prev_ctx[-3:], next_ctx[:3]
 
-    def _save_fixer_pick_candidate(candidates, seq, prev_ctx, next_ctx, line_hint):
+    def _save_fixer_pick_candidate(candidates, seq, prev_ctx, next_ctx, line_hint, pos_key="_pos"):
         if len(candidates) == 1:
             return candidates[0]["name"]
 
         best_entry = None
         best_score = None
+        tied = False
         for entry in candidates:
             score = 0
-            pos = entry.get("_pos")
+            pos = entry.get(pos_key)
             if seq is not None and isinstance(pos, int):
                 for offset, expected in enumerate(reversed(prev_ctx), 1):
                     p = pos - offset
@@ -245,8 +249,13 @@ init python:
             if best_score is None or key > best_score:
                 best_score = key
                 best_entry = entry
+                tied = False
+            elif key == best_score:
+                tied = True
 
-        return best_entry["name"] if best_entry else candidates[0]["name"]
+        if best_entry is None or tied:
+            return None
+        return best_entry["name"]
 
     def _save_fixer_window_match(seq, prev_ctx):
         if not seq or not prev_ctx:
@@ -349,7 +358,7 @@ init python:
             if new_node is None and base and nwhat:
                 cands = index["by_base_norm"].get((base, who, nwhat))
                 if cands:
-                    new_node = _save_fixer_pick_candidate(cands, seq_base, prev_ctx, next_ctx, line_hint)
+                    new_node = _save_fixer_pick_candidate(cands, seq_base, prev_ctx, next_ctx, line_hint, pos_key="_base_pos")
 
             if new_node is not None:
                 resolved_map[cur_key] = new_node
@@ -442,7 +451,7 @@ init python:
 
         try:
             save_dump = renpy.loadsave.location.load(slot)
-        except (OSError, IOError, KeyError, ValueError) as exc:
+        except (OSError, IOError, KeyError, ValueError, EOFError, zipfile.BadZipFile, zlib.error) as exc:
             return False, u"Не удалось прочитать файл сохранения: {0}".format(_save_fixer_to_text(exc))
 
         if isinstance(save_dump, tuple) and len(save_dump) == 2:
@@ -490,7 +499,22 @@ init python:
         except Exception:
             pass
 
-        log.unfreeze(roots, label="_after_load")
+        _sf_ctrl = tuple(
+            c for c in (
+                getattr(getattr(renpy, "game", None), "JumpException", None),
+                getattr(getattr(renpy, "game", None), "CallException", None),
+                getattr(getattr(renpy, "game", None), "FullRestartException", None),
+                getattr(getattr(renpy, "game", None), "RestartContext", None),
+                getattr(getattr(renpy, "game", None), "QuitException", None),
+            )
+            if isinstance(c, type) and issubclass(c, BaseException)
+        )
+        try:
+            log.unfreeze(roots, label="_after_load")
+        except _sf_ctrl:
+            raise
+        except Exception as exc:
+            return False, u"Не удалось запустить игру после восстановления: {0}".format(_save_fixer_to_text(exc))
         return True, u""
 
     def _save_fixer_make_wrapper(orig_fn):
