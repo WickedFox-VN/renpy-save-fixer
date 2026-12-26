@@ -27,7 +27,7 @@
 - Проверяет подпись сохранения через `renpy.savetoken.check_load`, если подпись присутствует.
 - Использует изолированные стили модального окна с тёмным полупрозрачным фоном, контрастным текстом на кнопках и нейтральным тонким скроллбаром (отображается только при переполнении).
 
-## Что нового в v1.2 (internal 3.9)
+## Что нового в v1.2
 
 - **tl-fallback (tier5)** — восстановление переведённых игр (`tl/russian`, `tl/<lang>`), возврат `tl->оригинал`.
 - **Раздельные индексы** (оригинал vs tl) — без ложных ничьих.
@@ -70,7 +70,7 @@
 - Shows recovery statistics directly in the report dialog on failed transitions as well as in `renpy.log`.
 - Uses isolated dark UI styles with high-contrast button text and a neutral thin scrollbar shown only when needed.
 
-**What's new in v1.2 (internal 3.9):**
+**What's new in v1.2:**
 - **tl-fallback (tier5)** — recovery for translated games (`tl/russian`, `tl/<lang>`), `tl->orig` resolution.
 - **Split indexes** (original vs tl) — no false ties.
 - **`[Index Diagnostics]`** and **`[Roots Unknown Keys]`** — in `save_fixer_report.txt`.
