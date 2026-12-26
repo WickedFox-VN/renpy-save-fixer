@@ -1,38 +1,66 @@
 # Changelog
 
-## Обновление относительно предыдущей версии
+Все значимые изменения в проекте `renpy-save-fixer`.
 
-### Что улучшено
-- Добавлено изолированное модальное окно `_save_fixer_report_screen` с явными стилями (`_save_fixer_*`): тёмный полупрозрачный фон, контрастный светлый текст `#FFFFFF`/`#E6E9EF` на обеих кнопках в состояниях `idle`/`hover`/`insensitive`, аккуратный тёмно-серый фон кнопок и нейтральный тонкий скроллбар, который показывается только при реальном переполнении.
-- Статистика восстановления (`summary`: восстановленные точки, удалённые битые возвраты, сохранённые непрозрачные элементы, откат хвоста и переименованные модули) теперь выводится не только в `renpy.log`, но и прямо в поле `details` окна отчёта при неудачном переходе.
-- Усилена безопасность и предсказуемость загрузки: проверка подписи через `renpy.savetoken.check_load`, точечный `denylist` в локальном `Unpickler` (не засоряющем `store`) и переименование `pygame_sdl2` -> `renpy.pygame`.
-- В `_save_fixer_safe_loads` проверка `compat_cls` переведена с `isinstance(compat_cls, type)` на `compat_cls is not None and inspect.isclass(compat_cls)`, чтобы корректно работать с old-style классом `renpy.compat.pickle.Unpickler` на Ren'Py 7.x.
-- Добавлена защита критических меток (`start`, `main_menu`, `after_load` и др.): скрипт не перенаправляет на них и не откатывается к ним вслепую.
-- Исправлен счётчик `stats["return_cleaned"]`: если критическая метка в `return_stack` осталась без замены, счётчик больше не увеличивается.
-- Безопасная обработка непрозрачных и нехешируемых элементов в `return_stack` без падений и удаления.
-- Добавлен обязательный повторный проброс управляющих исключений Ren'Py (`JumpException`, `CallException`, `QuitException` и др.).
-- Учтены оба варианта исключений ZIP (`BadZipFile` и `BadZipfile`) и `zlib.error`.
-- Временные переменные инициализации (`_sf_bad_zip_exc`, `_sf_exc_name`, `_sf_exc_cls`, `_sf_io_err_list`, `_sf_orig_*`, `_sf_wrapped`) вынесены в локальные функции с последующим `del`, чтобы не засорять `store`.
-- Удалён мёртвый код (`_save_fixer_inspect_zip`, `_save_fixer_atomic_write`, `_save_fixer_backup_file`, `_SAVE_FIXER_OPTIONAL_ZIP_ENTRIES`, `_save_fixer_escape_text`) и неиспользуемые импорты (`shutil`, `tempfile`).
-- Добавлен компактный набор тестов `Test Save Fixer.py` (эмуляция на Python 3 и AST-проверка совместимости с Python 2.7).
+## [1.2] — 2026-12-26 (internal 3.9)
 
-### Проверенные версии
-- В живых играх: Ren'Py 8.3.2, 8.3.4 (со скриптами в `.rpa`), 8.5.3.
-- Статический AST-анализ (без запуска в живой игре): Ren'Py 6.99 / 7.x (Python 2.7).
+### Added
+- **tl-fallback (tier5)** — восстановление переведённых игр (`tl/russian`, `tl/<lang>`), возврат `tl->оригинал`. Порядок: `tier1_exact` → `tier1_window` → `tier2_crossfile` → `tier3_fuzzy` → `tier5_tl_fallback` → `tier4_label`.
+- **Раздельные индексы** — оригинал (`by_exact`, `by_punct`, `by_norm`, `by_base_*`, `by_global_*`) и tl (`by_tl_base_*`, `by_tl_global_*`) — без ложных ничьих.
+- **`[Index Diagnostics]`** — `indexed_orig_say`, `indexed_tl_say`, `indexed_labels_count`, `non_empty_say_entries` в `save_fixer_report.txt`.
+- **`[Roots Unknown Keys]`** — read-only диагностика (до 30 ключей), `hasattr(renpy.store, ...)`, префикс `store.` отрезается, подсторы пропускаются.
+- **Предупреждение `unmatched > 50%`** — в окне восстановления и в отчёте.
+- **Понятный UX** — окно восстановления без технических терминов: «что произошло», «что это значит», «что делать».
+- **`_save_fixer_build_player_intro`** — понятный текст до восстановления (без терминов).
+- **`_save_fixer_pick_tl_candidate`** — `require_context` реально проверяется (контекст не пуст); `all(e.get("identifier") ...)` — защита от пустого `identifier`.
+- **`_save_fixer_collect_unknown_root_keys`** — read-only сбор ключей `roots`, которых нет в текущем `renpy.store`.
+- **`_save_fixer_tl_lang_from_path`** — извлечение `<lang>` из `tl/<lang>/...`.
+- **`_save_fixer_get_preferred_language`** — `renpy.game.preferences.language`.
 
-## Commit message / описание релиза
+### Changed
+- **`_save_fixer_format_report_text`** — новые секции `[Index Diagnostics]`, `[Roots Unknown Keys]`; `tier5_tl_fallback` в `[Recovery Actions & Outcome]`.
+- **`_save_fixer_prepare_recovery`** — `details` теперь человеческий текст; `report` — полная диагностика. Предупреждения: `tier2_crossfile`, `tier5_tl_fallback`, `stubbed_classes`, `unmatched > 50%`.
+- **`_save_fixer_report_screen`** — `ymaximum 200` → `ymaximum 300` (весь текст `details` без прокрутки).
+- **`_save_fixer_new_report_data`** — поля `roots_unknown_count`, `roots_unknown_samples`, `indexed_orig_say`, `indexed_tl_say`, `indexed_labels_count`, `non_empty_say_entries`.
+- **`_save_fixer_get_ctrl_exceptions`** — `inspect.isclass` (было `isinstance(cls, type)`).
+- **`_save_fixer_extract_say_table`** — оба формата ключей `roots` (`"store.var"` и `("store", "var")`).
+- **`_save_fixer_write_report_text`** — возвращает фактический путь (`save_fixer_report.txt (в папке игры)` / `(в папке сохранений)`), логирует ошибки.
+- **`_save_fixer_norm_path`** — коллапс `..` через `posixpath.normpath`.
+- **`_save_fixer_extract_line_hint`** — `(int, long)` в Py2.
+- **`_save_fixer_scrub_paths`** — Windows-пути с пробелами.
+- **`_save_fixer_get_engine_version`** — tuple-версия (`(7, 7, 3)` → `"7.7.3"`).
+- **`_save_fixer_resolve_slot`** — `loadsave.newest_slot`, `loadsave.get_newest_slot`.
 
-```text
-Clean up save_fixer.rpy, isolate report UI styles, and surface recovery summary
+### Removed
+- **`_save_fixer_context_score`** — мёртвая функция (не вызывалась, не работала).
+- **`b`-префиксы** у `_SaveFixerStub_` / `save_fixer_stub` — исправлен `TypeError: can't concat str to bytes` в Python 3.
 
-- Remove dead helpers (_save_fixer_inspect_zip, _save_fixer_atomic_write,
-  _save_fixer_backup_file, _SAVE_FIXER_OPTIONAL_ZIP_ENTRIES,
-  _save_fixer_escape_text) and unused shutil/tempfile imports
-- Return recovery summary in details for _save_fixer_report_screen on failed
-  transitions in addition to renpy.log
-- Use inspect.isclass for renpy.compat.pickle.Unpickler (Python 2.7 / Ren'Py 7.x)
-- Do not increment return_cleaned when a critical label in return_stack is kept
-- Wrap init-time temporaries in helper functions and delete them to keep store clean
-- Isolate modal report screen styles with high-contrast buttons and a neutral thin scrollbar
-- Update Test Save Fixer.py, README.md, and CHANGELOG.md
-```
+### Fixed
+- **`_save_fixer_make_missing_stub`** — `b`-префиксы → `TypeError` в Py3; `_SaveFixerStubCallable` с `__bool__`/`__nonzero__` → `False` (не включает лишний HUD).
+- **`_save_fixer_clean_call_stacks`** — обрезает `dynamic_stack` и `call_location_stack` при `>= n` / `n+2`, а не только при точном `==`.
+- **`_save_fixer_is_recoverable_load_error`** — ловит `"couldn't find a place to stop rolling back"` (3 варианта формулировки).
+- **`_save_fixer_pick_tl_candidate`** — `require_context` реально проверяется; `all(e.get("identifier") ...)`.
+- **`confirmed_slot`** — pop только при успехе/несовпадении.
+- **`unmatched > 50%`** — предупреждение.
+- **`\n` в конце файла** — добавлен.
+
+### Tested
+- **Ren'Py 7.7.3** (Python 2.7.18) — `RECOVERED` (123/129, `tier5_tl_fallback`)
+- **Ren'Py 8.3.2** (Python 3.9.10) — `RECOVERED` (63/63, `tier1_exact`)
+- **Ren'Py 8.3.4** (Python 3.9.10) — `RECOVERED` (10/94, `tier5_tl_fallback`, частичное)
+- **Ren'Py 8.5.3** (Python 3.12.7) — `RECOVERED` (5/5, `tier1_exact`)
+- **Ren'Py 6.99** — статическая AST-проверка (без запуска в живой игре)
+
+## [1.1] — *(предыдущая версия)*
+
+### Added
+- Базовое восстановление (tier1–tier4), `tl->оригинал`, `denylist`, `stub`, `roots`-диагностика (только количество), предупреждения cross-file / stubs.
+- `_save_fixer_safe_loads`, `_save_fixer_build_index`, `_save_fixer_remap_log`, `_save_fixer_prepare_recovery`, `_save_fixer_apply_recovery`.
+- `save_fixer_report.txt` (полная диагностика), модальное окно `_save_fixer_report_screen`.
+
+### Known limitations
+- Нет `tier5_tl_fallback` — переведённые игры не восстанавливаются.
+- Нет `[Index Diagnostics]`, `[Roots Unknown Keys]`.
+- Нет человеческого UX — окно с техническими терминами.
+- `b`-префиксы в `_save_fixer_make_missing_stub` — `TypeError` в Py3.
+- `_SaveFixerStubCallable` отсутствует — `_noop` truthy → лишний HUD.
