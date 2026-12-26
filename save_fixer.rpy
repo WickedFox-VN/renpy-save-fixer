@@ -8,7 +8,7 @@
 style _save_fixer_frame is empty:
     xalign 0.5
     yalign 0.5
-    xmaximum 860
+    xmaximum 920
     xminimum 520
     padding (32, 26)
     background Solid("#11161ee6")
@@ -45,7 +45,7 @@ style _save_fixer_button is empty:
     background Solid("#262D38")
     hover_background Solid("#354052")
     insensitive_background Solid("#1B2028")
-    padding (18, 10)
+    padding (16, 10)
     yminimum 44
 
 style _save_fixer_button_text is default:
@@ -64,7 +64,7 @@ style _save_fixer_vscrollbar is empty:
     unscrollable "hide"
 
 
-screen _save_fixer_report_screen(title, message, details=u"", show_retry=False):
+screen _save_fixer_report_screen(title, message, details=u"", show_retry=False, show_save_report=False, show_continue=False, status_text=u""):
     modal True
     zorder 200
     style_prefix "_save_fixer"
@@ -90,7 +90,7 @@ screen _save_fixer_report_screen(title, message, details=u"", show_retry=False):
                     scrollbars ("vertical" if (details.count(u"\n") >= 4 or len(details) > 260) else None)
                     mousewheel True
                     draggable True
-                    ymaximum 200
+                    ymaximum 300
                     xfill True
                     vscrollbar_unscrollable "hide"
                     frame:
@@ -99,61 +99,119 @@ screen _save_fixer_report_screen(title, message, details=u"", show_retry=False):
                             style "_save_fixer_details_text"
                             substitute False
 
+            if status_text:
+                text status_text:
+                    style "_save_fixer_details_text"
+                    color "#7EE787"
+                    substitute False
+
             hbox:
                 style "_save_fixer_hbox"
+                if show_save_report:
+                    textbutton u"Сохранить отчёт":
+                        action Return("save_report")
+                        style "_save_fixer_button"
+                        text_style "_save_fixer_button_text"
                 if show_retry:
                     textbutton u"Попробовать восстановить":
                         action Return("retry")
                         style "_save_fixer_button"
                         text_style "_save_fixer_button_text"
-                        background Solid("#262D38")
-                        hover_background Solid("#354052")
+                if show_continue:
+                    textbutton u"Продолжить игру":
+                        action Return("continue_game")
+                        style "_save_fixer_button"
+                        text_style "_save_fixer_button_text"
+                        background Solid("#238636")
+                        hover_background Solid("#2EA043")
                         insensitive_background Solid("#1B2028")
-                        text_color "#FFFFFF"
-                        text_hover_color "#FFFFFF"
-                        text_insensitive_color "#E6E9EF"
                 textbutton u"В главное меню":
                     action Return("menu")
                     style "_save_fixer_button"
                     text_style "_save_fixer_button_text"
-                    background Solid("#262D38")
-                    hover_background Solid("#354052")
-                    insensitive_background Solid("#1B2028")
-                    text_color "#FFFFFF"
-                    text_hover_color "#FFFFFF"
-                    text_insensitive_color "#E6E9EF"
 
 
 label _save_fixer_load_failed:
     scene expression Solid("#0a0d12") with fade
     $ _sf_last_slot = getattr(persistent, "_save_fixer_last_slot", None)
-    $ _sf_intro_details = _save_fixer_format_report(u"Слот", _sf_last_slot or u"не определён")
-    call screen _save_fixer_report_screen(u"Не удалось загрузить сохранение", u"Штатная загрузка не сработала. Возможно, после обновления игры изменились номера строк, метки или структура скриптов.", _sf_intro_details, True)
+    $ _sf_intro_details = _save_fixer_build_player_intro(_sf_last_slot)
+    if _save_fixer_session_get("_save_fixer_recovery_attempted", False):
+        $ _sf_has_rep = bool(_save_fixer_session_get("_save_fixer_last_report", u""))
+        $ _sf_status = u""
+        $ _sf_done = False
+        while not _sf_done:
+            call screen _save_fixer_report_screen(u"Восстановление не выполнено", u"Повторная попытка восстановления остановлена, чтобы избежать цикла ошибок. Исходный слот сохранения не изменён.", _sf_intro_details, False, _sf_has_rep, False, _sf_status)
+            if _return == "save_report":
+                $ _sf_sr_ok, _sf_sr_info = _save_fixer_save_last_report()
+                $ _sf_status = (u"Отчёт сохранён: " + _sf_sr_info) if _sf_sr_ok else (u"Не удалось сохранить отчёт: " + _sf_sr_info)
+            else:
+                $ _sf_done = True
+        $ _return = False
+        return
+    call screen _save_fixer_report_screen(u"Не удалось загрузить сохранение", u"Штатная загрузка не сработала. Возможно, после обновления игры изменились номера строк, метки или структура скриптов.", _sf_intro_details, True, False, False, u"")
     if _return == "retry":
-        $ _sf_ok, _sf_msg, _sf_details = _save_fixer_retry_load(_sf_last_slot)
-        if not _sf_ok:
-            call screen _save_fixer_report_screen(u"Восстановление не выполнено", _sf_msg, _sf_details, False)
+        $ _save_fixer_session_set("_save_fixer_recovery_attempted", True)
+        $ _sf_ok, _sf_msg, _sf_details, _sf_prepared = _save_fixer_prepare_recovery(_sf_last_slot)
+        $ _sf_has_rep = bool(_save_fixer_session_get("_save_fixer_last_report", u""))
+        $ _sf_status = u""
+        $ _sf_done = False
+        if _sf_ok:
+            $ _sf_res_title = u"Сохранение восстановлено"
+            $ _sf_res_msg = u"Сохранение удалось восстановить. Проверьте сцену и сохранитесь в новый слот."
+            $ _sf_show_continue = _sf_prepared is not None
         else:
-            call screen _save_fixer_report_screen(u"Переход не завершён", u"Восстановление не завершило переход к сцене. Исходный слот сохранения не изменён.", _sf_details, False)
+            $ _sf_res_title = u"Восстановление не выполнено"
+            $ _sf_res_msg = _sf_msg
+            $ _sf_show_continue = False
+        while not _sf_done:
+            call screen _save_fixer_report_screen(_sf_res_title, _sf_res_msg, _sf_details, False, _sf_has_rep, _sf_show_continue, _sf_status)
+            if _return == "save_report":
+                $ _sf_sr_ok, _sf_sr_info = _save_fixer_save_last_report()
+                $ _sf_status = (u"Отчёт сохранён: " + _sf_sr_info) if _sf_sr_ok else (u"Не удалось сохранить отчёт: " + _sf_sr_info)
+            elif _return == "continue_game" and _sf_show_continue and _sf_prepared is not None:
+                $ _sf_apply_ok, _sf_apply_msg, _sf_details = _save_fixer_apply_recovery(_sf_prepared, _sf_details)
+                $ _sf_prepared = None
+                $ _sf_show_continue = False
+                $ _sf_has_rep = bool(_save_fixer_session_get("_save_fixer_last_report", u""))
+                $ _sf_status = u""
+                if _sf_apply_ok:
+                    $ _sf_res_title = u"Переход не завершён"
+                    $ _sf_res_msg = u"Восстановление не завершило переход к сцене. Исходный слот сохранения не изменён."
+                else:
+                    $ _sf_res_title = u"Восстановление не выполнено"
+                    $ _sf_res_msg = _sf_apply_msg
+            else:
+                $ _sf_prepared = None
+                $ _sf_done = True
     $ _return = False
     return
 
 
 init python:
+    import datetime
     import inspect
     import io
     import os
     import pickle
     import re
+    import sys
+    import traceback
     import zipfile
     import zlib
 
     try:
+        import posixpath as _save_fixer_posixpath
+    except ImportError:
+        _save_fixer_posixpath = None
+
+    try:
         _SAVE_FIXER_STR_TYPES = (basestring,)
         _SAVE_FIXER_TEXT_TYPE = unicode
+        _SAVE_FIXER_INT_TYPES = (int, long)
     except NameError:
         _SAVE_FIXER_STR_TYPES = (str,)
         _SAVE_FIXER_TEXT_TYPE = str
+        _SAVE_FIXER_INT_TYPES = (int,)
 
     def _save_fixer_init_errors():
         bad_zip_exc = []
@@ -167,19 +225,48 @@ init python:
         for exc_cls in bad_zip_tuple:
             if exc_cls not in io_err_list:
                 io_err_list.append(exc_cls)
-        return bad_zip_tuple, tuple(io_err_list)
+        return tuple(io_err_list)
 
-    _SAVE_FIXER_BAD_ZIP_ERRORS, _SAVE_FIXER_IO_ERRORS = _save_fixer_init_errors()
+    _SAVE_FIXER_IO_ERRORS = _save_fixer_init_errors()
     del _save_fixer_init_errors
 
+    _SAVE_FIXER_VERSION = u"3.9"
     config.load_failed_label = "_save_fixer_load_failed"
     _save_fixer_in_recovery = False
+    _save_fixer_fallback_state = {}
+    _save_fixer_deleted_sentinel_cache = [None, False]
+
+    def _save_fixer_session_get(key, default=None):
+        sess = getattr(renpy, "session", None)
+        if isinstance(sess, dict):
+            return sess.get(key, default)
+        return _save_fixer_fallback_state.get(key, default)
+
+    def _save_fixer_session_set(key, value):
+        sess = getattr(renpy, "session", None)
+        if isinstance(sess, dict):
+            sess[key] = value
+        else:
+            _save_fixer_fallback_state[key] = value
+
+    def _save_fixer_session_pop(key, default=None):
+        sess = getattr(renpy, "session", None)
+        if isinstance(sess, dict):
+            return sess.pop(key, default)
+        return _save_fixer_fallback_state.pop(key, default)
+
+    def _save_fixer_log(msg):
+        log_fn = getattr(renpy, "log", None)
+        if callable(log_fn):
+            try:
+                log_fn(_save_fixer_to_text(msg))
+            except Exception:
+                pass
 
     _SAVE_FIXER_TAG_RE = re.compile(u"\\{[^{}]*\\}")
     _SAVE_FIXER_PUNCT_RE = re.compile(u"[^\\w\\s]", re.UNICODE)
     _SAVE_FIXER_SPACE_RE = re.compile(u"\\s+")
 
-    # Критические метки: никогда не ремапим в них и не откатываемся на них вслепую.
     _SAVE_FIXER_CRITICAL_LABELS = frozenset([
         u"start",
         u"main_menu",
@@ -202,10 +289,9 @@ init python:
     )
 
     # Точечный denylist против явно опасных вызовов при десериализации pickle.
-    # Внимание: это defence-in-depth, а НЕ полноценная песочница (sandbox).
+    # Внимание: это defence-in-depth, НЕ полноценная песочница (sandbox).
     # Легитимные объекты Ren'Py (renpy.*, store.*, collections, copyreg и др.) разрешены.
     _SAVE_FIXER_DANGEROUS_MODULES = frozenset([
-        "subprocess",
         "commands",
         "pty",
         "pipes",
@@ -219,55 +305,62 @@ init python:
     ])
 
     _SAVE_FIXER_DANGEROUS_GLOBALS = frozenset([
-        ("os", "system"),
-        ("os", "popen"),
-        ("os", "popen2"),
-        ("os", "popen3"),
-        ("os", "popen4"),
-        ("os", "execv"),
-        ("os", "execl"),
-        ("os", "execle"),
-        ("os", "execlp"),
-        ("os", "execlpe"),
-        ("os", "execve"),
-        ("os", "execvp"),
-        ("os", "execvpe"),
-        ("os", "spawnl"),
-        ("os", "spawnle"),
-        ("os", "spawnlp"),
-        ("os", "spawnlpe"),
-        ("os", "spawnv"),
-        ("os", "spawnve"),
-        ("os", "spawnvp"),
-        ("os", "spawnvpe"),
-        ("os", "startfile"),
-        ("os", "fork"),
-        ("os", "forkpty"),
-        ("os", "remove"),
-        ("os", "unlink"),
-        ("os", "rmdir"),
-        ("posix", "system"),
-        ("posix", "popen"),
-        ("posix", "execv"),
-        ("posix", "execve"),
-        ("posix", "fork"),
-        ("nt", "system"),
-        ("nt", "popen"),
-        ("nt", "execv"),
-        ("nt", "execve"),
-        ("nt", "startfile"),
-        ("builtins", "eval"),
-        ("builtins", "exec"),
-        ("builtins", "compile"),
-        ("builtins", "__import__"),
-        ("builtins", "open"),
-        ("__builtin__", "eval"),
-        ("__builtin__", "exec"),
-        ("__builtin__", "execfile"),
-        ("__builtin__", "compile"),
-        ("__builtin__", "__import__"),
-        ("__builtin__", "open"),
-        ("__builtin__", "file"),
+        (u"os", u"system"),
+        (u"os", u"popen"),
+        (u"os", u"popen2"),
+        (u"os", u"popen3"),
+        (u"os", u"popen4"),
+        (u"os", u"execv"),
+        (u"os", u"execl"),
+        (u"os", u"execle"),
+        (u"os", u"execlp"),
+        (u"os", u"execlpe"),
+        (u"os", u"execve"),
+        (u"os", u"execvp"),
+        (u"os", u"execvpe"),
+        (u"os", u"spawnl"),
+        (u"os", u"spawnle"),
+        (u"os", u"spawnlp"),
+        (u"os", u"spawnlpe"),
+        (u"os", u"spawnv"),
+        (u"os", u"spawnve"),
+        (u"os", u"spawnvp"),
+        (u"os", u"spawnvpe"),
+        (u"os", u"startfile"),
+        (u"os", u"fork"),
+        (u"os", u"forkpty"),
+        (u"os", u"remove"),
+        (u"os", u"unlink"),
+        (u"os", u"rmdir"),
+        (u"posix", u"system"),
+        (u"posix", u"popen"),
+        (u"posix", u"execv"),
+        (u"posix", u"execve"),
+        (u"posix", u"fork"),
+        (u"nt", u"system"),
+        (u"nt", u"popen"),
+        (u"nt", u"execv"),
+        (u"nt", u"execve"),
+        (u"nt", u"startfile"),
+        (u"subprocess", u"Popen"),
+        (u"subprocess", u"call"),
+        (u"subprocess", u"check_call"),
+        (u"subprocess", u"check_output"),
+        (u"subprocess", u"run"),
+        (u"subprocess", u"getoutput"),
+        (u"subprocess", u"getstatusoutput"),
+        (u"builtins", u"eval"),
+        (u"builtins", u"exec"),
+        (u"builtins", u"compile"),
+        (u"builtins", u"__import__"),
+        (u"builtins", u"open"),
+        (u"__builtin__", u"eval"),
+        (u"__builtin__", u"exec"),
+        (u"__builtin__", u"execfile"),
+        (u"__builtin__", u"compile"),
+        (u"__builtin__", u"__import__"),
+        (u"__builtin__", u"open"),
+        (u"__builtin__", u"file"),
     ])
 
     def _save_fixer_to_text(val):
@@ -291,6 +384,26 @@ init python:
             except Exception:
                 return u""
 
+    def _save_fixer_safe_ascii_name(val):
+        """ASCII-безопасное имя класса. Возвращает str в обеих версиях Python
+        (bytes-семантика в Py2.7, unicode-семантика в Py3) — этого достаточно
+        для type(name, bases, dict) после снятия b-префикса у литерала.
+        """
+        s = _save_fixer_to_text(val)
+        try:
+            s = s.encode("ascii", "replace").decode("ascii")
+        except Exception:
+            pass
+        s = re.sub(r"[^A-Za-z0-9_]", "_", s or u"")
+        if not s:
+            s = u"Stub"
+        if s[0].isdigit():
+            s = u"_" + s
+        try:
+            return str(s)
+        except UnicodeEncodeError:
+            return "Stub"
+
     def _save_fixer_get_engine_version():
         """Безопасно получает строковую версию Ren'Py (не repr функции)."""
         ver_only = getattr(renpy, "version_only", None)
@@ -304,6 +417,8 @@ init python:
                     return _save_fixer_to_text(ver_res)
                 if isinstance(ver_res, bytes) and ver_res:
                     return _save_fixer_to_text(ver_res)
+                if isinstance(ver_res, tuple):
+                    return u".".join(_save_fixer_to_text(p) for p in ver_res)
             except Exception:
                 pass
         elif isinstance(ver_attr, _SAVE_FIXER_STR_TYPES) and ver_attr:
@@ -319,11 +434,222 @@ init python:
             _save_fixer_to_text(value),
         )
 
-    def _save_fixer_build_error_details(slot):
-        return _save_fixer_format_report(u"Слот", slot or u"не определён")
+    def _save_fixer_build_player_intro(slot):
+        """Понятное сообщение для игрока в окне до восстановления.
+        Без технических терминов — только то, что игроку нужно знать.
+        """
+        lines = []
+        lines.append(u"Игра не смогла загрузить сохранение обычным способом.")
+        lines.append(u"Это бывает после обновления игры: номера строк или меток в сценарии изменились.")
+        lines.append(u"")
+        lines.append(u"Что можно сделать:")
+        lines.append(u"  • Нажмите «Попробовать восстановить» — программа попробует найти подходящее место.")
+        lines.append(u"  • Если восстановление не сработает — вы вернётесь в главное меню.")
+        lines.append(u"  • Исходный слот сохранения не будет изменён.")
+        if slot:
+            lines.append(u"")
+            lines.append(u"Слот: {0}".format(_save_fixer_to_text(slot)))
+        return u"\n".join(lines)
+
+    def _save_fixer_scrub_paths(text):
+        """Удаляет личные пути ОС из отчёта, сохраняя относительные пути game/..."""
+        if not text:
+            return u""
+        s = _save_fixer_to_text(text)
+        cfg = getattr(renpy, "config", None)
+        for attr, tag in (("basedir", u"<BASEDIR>"), ("savedir", u"<SAVEDIR>")):
+            val = getattr(cfg, attr, None) if cfg is not None else None
+            if val:
+                vp = _save_fixer_to_text(val)
+                s = s.replace(vp, tag)
+                s = s.replace(vp.replace(u"\\", u"/"), tag)
+        s = re.sub(u"[A-Za-z]:[\\\\/]Users[\\\\/][^\\\\/\\r\\n\"']+", u"<USER_DIR>", s)
+        s = re.sub(u"/home/[^/\\r\\n\"']+", u"<USER_DIR>", s)
+        s = re.sub(u"/Users/[^/\\r\\n\"']+", u"<USER_DIR>", s)
+        return s
+
+    def _save_fixer_stack_lengths(ctx):
+        if ctx is None:
+            return None
+        rv = {}
+        for attr in ("return_stack", "call_location_stack", "dynamic_stack", "abnormal_stack"):
+            st = getattr(ctx, attr, None)
+            rv[attr] = len(st) if _save_fixer_is_seq(st) else None
+        return rv
+
+    def _save_fixer_format_report_text(data):
+        """Форматирует структурированный AI-friendly отчёт save_fixer_report.txt."""
+        lines = []
+        lines.append(u"=== Save Fixer Diagnostic Report ===")
+        lines.append(u"Timestamp: {0}".format(_save_fixer_to_text(data.get("timestamp", u""))))
+        lines.append(u"Save Fixer Version: {0}".format(_SAVE_FIXER_VERSION))
+        lines.append(u"Ren'Py Version: {0}".format(_save_fixer_to_text(data.get("renpy_version", u"unknown"))))
+        lines.append(u"Game Name: {0}".format(_save_fixer_to_text(data.get("game_name", u"unknown"))))
+        lines.append(u"Game Version: {0}".format(_save_fixer_to_text(data.get("game_version", u"unknown"))))
+        lines.append(u"Developer Mode: {0}".format(data.get("developer", False)))
+        lines.append(u"Python Version: {0}".format(_save_fixer_to_text(data.get("python_version", u"unknown"))))
+        lines.append(u"")
+        lines.append(u"[Slot & Signature]")
+        lines.append(u"Slot: {0}".format(_save_fixer_to_text(data.get("slot", u"unknown"))))
+        lines.append(u"Has Signatures: {0}".format(data.get("has_signatures", False)))
+        lines.append(u"Savetoken Result: {0}".format(_save_fixer_to_text(data.get("savetoken_result", u"not_checked"))))
+        lines.append(u"")
+        lines.append(u"[Failure Reason & Traceback]")
+        lines.append(u"Trigger: {0}".format(_save_fixer_to_text(data.get("trigger", u"unknown"))))
+        lines.append(u"Error: {0}".format(_save_fixer_scrub_paths(data.get("error", u"none"))))
+        tb = data.get("traceback", u"")
+        if tb:
+            lines.append(u"Traceback:")
+            lines.append(_save_fixer_scrub_paths(tb))
+        lines.append(u"")
+        lines.append(u"[Log Structure]")
+        lines.append(u"Total Entries (log.log): {0}".format(_save_fixer_to_text(data.get("total_entries", u"unknown"))))
+        lines.append(u"rollback_limit: {0}".format(_save_fixer_to_text(data.get("rollback_limit", u"unknown"))))
+        lines.append(u"rollback_block: {0}".format(_save_fixer_to_text(data.get("rollback_block", u"unknown"))))
+        lines.append(u"roots Keys: {0}".format(_save_fixer_to_text(data.get("roots_count", u"unknown"))))
+        lines.append(u"Stacks Before: {0}".format(_save_fixer_to_text(data.get("stacks_before", u"unknown"))))
+        lines.append(u"Stacks After: {0}".format(_save_fixer_to_text(data.get("stacks_after", u"unknown"))))
+        lines.append(u"")
+        lines.append(u"[Index Diagnostics]")
+        lines.append(u"indexed_orig_say: {0}".format(_save_fixer_to_text(data.get("indexed_orig_say", 0))))
+        lines.append(u"indexed_tl_say: {0}".format(_save_fixer_to_text(data.get("indexed_tl_say", 0))))
+        lines.append(u"indexed_labels_count: {0}".format(_save_fixer_to_text(data.get("indexed_labels_count", 0))))
+        lines.append(u"non_empty_say_entries: {0}".format(_save_fixer_to_text(data.get("non_empty_say_entries", 0))))
+
+        missing = data.get("missing_samples", [])
+        if missing:
+            lines.append(u"Missing ctx.current Samples ({0}):".format(len(missing)))
+            for item in missing:
+                lines.append(u"  - {0}".format(_save_fixer_scrub_paths(item)))
+
+        remapped = data.get("remapped_samples", [])
+        if remapped:
+            lines.append(u"Recovered Mappings ({0}):".format(len(remapped)))
+            for item in remapped:
+                lines.append(u"  - {0}".format(_save_fixer_scrub_paths(item)))
+
+        # Read-only диагностика ключей roots, которых нет в текущем renpy.store.
+        # Только для отчёта; ничего в roots не изменяется.
+        lines.append(u"")
+        lines.append(u"[Roots Unknown Keys]")
+        unknown_count = data.get("roots_unknown_count", 0)
+        unknown_samples = data.get("roots_unknown_samples", [])
+        lines.append(u"roots_unknown_count: {0}".format(_save_fixer_to_text(unknown_count)))
+        if unknown_samples:
+            lines.append(u"roots_unknown_samples ({0}):".format(len(unknown_samples)))
+            for item in unknown_samples:
+                lines.append(u"  - {0}".format(_save_fixer_scrub_paths(item)))
+
+        lines.append(u"")
+        lines.append(u"[Recovery Actions & Outcome]")
+        tiers = data.get("tiers", {})
+        lines.append(u"tier1_exact: {0}".format(_save_fixer_to_text(tiers.get("tier1_exact", 0))))
+        lines.append(u"tier1_window: {0}".format(_save_fixer_to_text(tiers.get("tier1_window", 0))))
+        lines.append(u"tier2_crossfile: {0}".format(_save_fixer_to_text(tiers.get("tier2_crossfile", 0))))
+        lines.append(u"tier3_fuzzy: {0}".format(_save_fixer_to_text(tiers.get("tier3_fuzzy", 0))))
+        lines.append(u"tier5_tl_fallback: {0}".format(_save_fixer_to_text(tiers.get("tier5_tl_fallback", 0))))
+        lines.append(u"tier4_label: {0}".format(_save_fixer_to_text(tiers.get("tier4_label", 0))))
+        lines.append(u"tl_resolved_count: {0}".format(_save_fixer_to_text(data.get("tl_resolved_count", 0))))
+        lines.append(u"unmatched: {0}".format(_save_fixer_to_text(data.get("unmatched", 0))))
+        lines.append(u"remapped_count: {0}".format(_save_fixer_to_text(data.get("remapped_count", 0))))
+        lines.append(u"tail_trimmed_count: {0}".format(_save_fixer_to_text(data.get("tail_trimmed_count", 0))))
+        lines.append(u"removed_bad_returns: {0}".format(_save_fixer_to_text(data.get("removed_bad_returns", 0))))
+        lines.append(u"preserved_opaque: {0}".format(_save_fixer_to_text(data.get("preserved_opaque", 0))))
+        renamed = data.get("renamed_modules", [])
+        lines.append(u"renamed_modules: {0}".format(u", ".join(renamed) if renamed else u"none"))
+        stubs = data.get("stubbed_classes", [])
+        lines.append(u"stubbed_classes ({0}): {1}".format(len(stubs), u", ".join(stubs) if stubs else u"none"))
+        lines.append(u"Final Outcome: {0}".format(_save_fixer_to_text(data.get("outcome", u"FAILED"))))
+        lines.append(u"Reason: {0}".format(_save_fixer_scrub_paths(data.get("reason", u""))))
+        lines.append(u"")
+        return u"\n".join(lines)
+
+    def _save_fixer_write_report_text(text):
+        """Сохраняет save_fixer_report.txt рядом с traceback.txt (basedir) или в savedir.
+        Возвращает фактическое место сохранения; при ошибках пишет причину в лог.
+        """
+        if not text:
+            return False, u"отчёт пуст"
+        cfg = getattr(renpy, "config", None)
+        attempts = []
+        basedir = getattr(cfg, "basedir", None) if cfg is not None else None
+        savedir = getattr(cfg, "savedir", None) if cfg is not None else None
+        if basedir:
+            attempts.append((os.path.join(basedir, "save_fixer_report.txt"), u"save_fixer_report.txt (в папке игры)"))
+        if savedir:
+            attempts.append((os.path.join(savedir, "save_fixer_report.txt"), u"save_fixer_report.txt (в папке сохранений)"))
+        for target, label in attempts:
+            try:
+                with io.open(target, "w", encoding="utf-8", newline="") as rf:
+                    rf.write(text)
+                return True, label
+            except Exception as exc:
+                _save_fixer_log(u"save_fixer: не удалось записать отчёт в {0}: {1}".format(
+                    _save_fixer_to_text(target), _save_fixer_to_text(exc)
+                ))
+                continue
+        return False, u"каталог недоступен для записи"
+
+    def _save_fixer_save_last_report():
+        """Записывает последний диагностический отчёт из памяти на диск по нажатию кнопки."""
+        text = _save_fixer_session_get("_save_fixer_last_report", u"")
+        return _save_fixer_write_report_text(text)
+
+    def _save_fixer_new_report_data(slot):
+        cfg = getattr(renpy, "config", None)
+        try:
+            ts = _save_fixer_to_text(datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+        except Exception:
+            ts = u"unknown"
+        return {
+            "timestamp": ts,
+            "renpy_version": _save_fixer_get_engine_version(),
+            "game_name": _save_fixer_to_text(getattr(cfg, "name", u"unknown")) if cfg is not None else u"unknown",
+            "game_version": _save_fixer_to_text(getattr(cfg, "version", u"unknown")) if cfg is not None else u"unknown",
+            "developer": bool(getattr(cfg, "developer", False)) if cfg is not None else False,
+            "python_version": _save_fixer_to_text(sys.version.split()[0]),
+            "slot": _save_fixer_to_text(slot or u"unknown"),
+            "has_signatures": False,
+            "savetoken_result": u"not_checked",
+            "trigger": _save_fixer_session_get("_save_fixer_last_trigger", u"load_failed_label") or u"load_failed_label",
+            "error": u"none",
+            "traceback": _save_fixer_session_get("_save_fixer_last_exc_info", u"") or u"",
+            "total_entries": 0,
+            "rollback_limit": u"unknown",
+            "rollback_block": u"unknown",
+            "roots_count": 0,
+            "roots_unknown_count": 0,
+            "roots_unknown_samples": [],
+            "stacks_before": None,
+            "stacks_after": None,
+            "indexed_orig_say": 0,
+            "indexed_tl_say": 0,
+            "indexed_labels_count": 0,
+            "non_empty_say_entries": 0,
+            "missing_samples": [],
+            "remapped_samples": [],
+            "tiers": {
+                "tier1_exact": 0,
+                "tier1_window": 0,
+                "tier2_crossfile": 0,
+                "tier3_fuzzy": 0,
+                "tier5_tl_fallback": 0,
+                "tier4_label": 0,
+            },
+            "tl_resolved_count": 0,
+            "unmatched": 0,
+            "remapped_count": 0,
+            "tail_trimmed_count": 0,
+            "removed_bad_returns": 0,
+            "preserved_opaque": 0,
+            "renamed_modules": [],
+            "stubbed_classes": [],
+            "outcome": u"FAILED",
+            "reason": u"",
+        }
 
     def _save_fixer_norm_path(path):
-        """Нормализует путь скрипта: слеши /, удаление ./, ведущих / и префикса game/."""
+        """Нормализует путь скрипта: слеши /, удаление ./, ведущих /, префикса game/, коллапс .."""
         if not path:
             return u""
         s = _save_fixer_to_text(path).replace(u"\\", u"/")
@@ -334,14 +660,76 @@ init python:
             s = s[2:]
         if s.lower().startswith(u"game/"):
             s = s[5:]
-        return s.lstrip(u"/")
+        s = s.lstrip(u"/")
+        if _save_fixer_posixpath is not None and s:
+            try:
+                s = _save_fixer_posixpath.normpath(s)
+                if s == u".":
+                    s = u""
+            except Exception:
+                pass
+        return s
 
     def _save_fixer_basename(path):
         norm = _save_fixer_norm_path(path)
         return os.path.basename(norm) if norm else u""
 
+    def _save_fixer_is_tl_path(fpath):
+        """Возвращает True, если нормализованный путь относится к папке переводов tl/."""
+        if not fpath:
+            return False
+        low = fpath.lower()
+        return low.startswith(u"tl/") or u"/tl/" in low
+
+    def _save_fixer_tl_lang_from_path(fpath):
+        """Извлекает <lang> из tl/<lang>/...; если не получается — пустая строка."""
+        if not fpath:
+            return u""
+        parts = fpath.split(u"/")
+        if len(parts) >= 2 and parts[0].lower() == u"tl":
+            return _save_fixer_to_text(parts[1])
+        return u""
+
+    def _save_fixer_resolve_tl_to_orig(node_key, namemap, tl_orig_map=None):
+        if node_key is None or isinstance(node_key, _SAVE_FIXER_STR_TYPES):
+            return node_key, False
+        if not isinstance(node_key[0], _SAVE_FIXER_STR_TYPES):
+            return node_key, False
+        fpath = _save_fixer_norm_path(node_key[0])
+        if not _save_fixer_is_tl_path(fpath):
+            return node_key, False
+
+        tl_node = namemap.get(node_key) if _save_fixer_is_mapping(namemap) else None
+        if tl_node is None:
+            return node_key, False
+        ident = getattr(tl_node, "identifier", None)
+        if not ident:
+            return node_key, False
+
+        orig_key = None
+        try:
+            script_obj = getattr(getattr(renpy, "game", None), "script", None)
+            translator = getattr(script_obj, "translator", None) if script_obj is not None else None
+            default_tl = getattr(translator, "default_translates", None) if translator is not None else None
+            if _save_fixer_is_mapping(default_tl):
+                orig_node = default_tl.get(ident)
+                if orig_node is not None:
+                    orig_key = _save_fixer_node_key(getattr(orig_node, "name", None))
+        except Exception:
+            orig_key = None
+
+        if orig_key is None and tl_orig_map is not None:
+            orig_key = tl_orig_map.get(ident)
+
+        if orig_key is None or orig_key == node_key:
+            return node_key, False
+        if _save_fixer_is_critical_label(orig_key):
+            return node_key, False
+        if _save_fixer_is_entry_loadable(orig_key, namemap):
+            return orig_key, True
+        return node_key, False
+
     def _save_fixer_norm_text_keep_punct(text):
-        """Убирает текстовые теги Ren'Py и лишние пробелы, сохраняя пунктуацию."""
         if text is None:
             return u""
         s = _save_fixer_to_text(text)
@@ -351,7 +739,6 @@ init python:
         return s
 
     def _save_fixer_norm_text(text):
-        """Полная нормализация (без тегов и пунктуации) только для запасного поиска по контексту."""
         if text is None:
             return u""
         s = _SAVE_FIXER_TAG_RE.sub(u"", _save_fixer_to_text(text))
@@ -409,7 +796,6 @@ init python:
         return None
 
     def _save_fixer_is_script_node_id(node_id):
-        """Определяет, похож ли элемент на идентификатор метки или AST-узла Ren'Py."""
         key = _save_fixer_node_key(node_id)
         if key is None:
             return False
@@ -420,7 +806,6 @@ init python:
         return False
 
     def _save_fixer_is_critical_label(node_id):
-        """Проверяет, относится ли метка или имя узла к защищённым критическим меткам."""
         key = _save_fixer_node_key(node_id)
         if key is None:
             return False
@@ -432,9 +817,9 @@ init python:
 
     def _save_fixer_extract_line_hint(node_id):
         if isinstance(node_id, (tuple, list)):
-            if len(node_id) >= 3 and isinstance(node_id[2], int):
+            if len(node_id) >= 3 and isinstance(node_id[2], _SAVE_FIXER_INT_TYPES):
                 return node_id[2]
-            if len(node_id) == 2 and isinstance(node_id[1], int):
+            if len(node_id) == 2 and isinstance(node_id[1], _SAVE_FIXER_INT_TYPES):
                 return node_id[1]
         return None
 
@@ -449,7 +834,6 @@ init python:
         return _save_fixer_safe_in(key, namemap)
 
     def _save_fixer_get_ctrl_exceptions():
-        """Собирает управляющие исключения Ren'Py для обязательного повторного проброса."""
         game_mod = getattr(renpy, "game", None)
         names = (
             "JumpException",
@@ -464,28 +848,117 @@ init python:
         found = []
         for exc_name in names:
             cls = getattr(game_mod, exc_name, None)
-            if isinstance(cls, type) and issubclass(cls, BaseException) and cls not in found:
+            if inspect.isclass(cls) and issubclass(cls, BaseException) and cls not in found:
                 found.append(cls)
         return tuple(found)
 
     def _save_fixer_is_dangerous_global(module, name):
-        """Точечная проверка опасных (module, name) пар.
-        Внимание: defence-in-depth, не полноценная изоляция pickle.
-        """
         mod_s = _save_fixer_to_text(module)
         name_s = _save_fixer_to_text(name)
         top_mod = mod_s.split(u".")[0] if mod_s else u""
         if top_mod in _SAVE_FIXER_DANGEROUS_MODULES:
             return True
-        if (str(mod_s), str(name_s)) in _SAVE_FIXER_DANGEROUS_GLOBALS:
+        if (mod_s, name_s) in _SAVE_FIXER_DANGEROUS_GLOBALS:
             return True
         return False
 
-    def _save_fixer_safe_loads(log_data):
-        """Десериализует pickle с точечным denylist и переименованием модулей.
-        Использует локальный класс внутри функции, чтобы не загрязнять store.
+    def _save_fixer_make_missing_stub(stub_cache, module, name):
+        """Создаёт безопасный кэшируемый класс-заглушку для удалённого класса/модуля.
+
+        Возвращаемый атрибут — callable-объект с __bool__/__nonzero__ == False:
+          - obj.removed_method()  -> None (не падает TypeError);
+          - if obj.removed_flag:  -> False (не включает лишний HUD/иконки/шкалы).
+        Имя класса — str (в Py2.7 это bytes, в Py3 — unicode): обычный строковый
+        литерал без b-префикса, поэтому конкатенация с _save_fixer_safe_ascii_name
+        (тоже str) работает в обеих версиях Python.
         """
+        key = (_save_fixer_to_text(module), _save_fixer_to_text(name))
+        if key in stub_cache:
+            return stub_cache[key]
+
+        rev_mod = getattr(renpy, "revertable", None)
+        base_cls = getattr(rev_mod, "RevertableObject", None)
+        if base_cls is None or not inspect.isclass(base_cls):
+            base_cls = object
+
+        def _stub_setstate(self, state):
+            if isinstance(state, dict):
+                try:
+                    self.__dict__.update(state)
+                except Exception:
+                    self._sf_stub_state = state
+            elif isinstance(state, tuple):
+                for part in state:
+                    if isinstance(part, dict):
+                        try:
+                            self.__dict__.update(part)
+                        except Exception:
+                            pass
+                self._sf_stub_state = state
+            else:
+                self._sf_stub_state = state
+
+        # Локальный класс-«ложный callable»: callable(obj) == True, но bool(obj) == False.
+        # В store не попадает: объявлен внутри функции.
+        class _SaveFixerStubCallable(object):
+            __slots__ = ("_sf_stub_attr", "_sf_stub_owner")
+
+            def __init__(self, attr_name, owner):
+                self._sf_stub_attr = attr_name
+                self._sf_stub_owner = owner
+
+            def __call__(self, *args, **kwargs):
+                return None
+
+            def __bool__(self):
+                return False
+
+            def __nonzero__(self):
+                return False
+
+            def __repr__(self):
+                return "<SaveFixerStubCallable {0}>".format(
+                    _save_fixer_to_text(self._sf_stub_attr)
+                )
+
+        def _stub_getattr(self, attr):
+            if attr.startswith("__") and attr.endswith("__"):
+                raise AttributeError(attr)
+            if attr.startswith("_sf_"):
+                raise AttributeError(attr)
+            return _SaveFixerStubCallable(attr, self)
+
+        def _stub_rollback(self, *args, **kwargs):
+            if args and isinstance(args[0], dict):
+                try:
+                    self.__dict__.clear()
+                    self.__dict__.update(args[0])
+                except Exception:
+                    pass
+
+        def _stub_repr(self):
+            return u"<SaveFixerStub {0}.{1}>".format(
+                _save_fixer_to_text(module), _save_fixer_to_text(name)
+            )
+
+        safe_name = "_SaveFixerStub_" + _save_fixer_safe_ascii_name(name)
+        mod_name = _save_fixer_safe_ascii_name(module) if module else "save_fixer_stub"
+
+        stub_cls = type(safe_name, (base_cls,), {
+            "__module__": mod_name,
+            "__setstate__": _stub_setstate,
+            "__getattr__": _stub_getattr,
+            "__repr__": _stub_repr,
+            "_rollback": _stub_rollback,
+            "_sf_is_stub": True,
+        })
+        stub_cache[key] = stub_cls
+        return stub_cls
+
+    def _save_fixer_safe_loads(log_data, allow_stubs=True):
         renamed_hits = []
+        stubbed_hits = []
+        stub_cache = {}
         base_unpickler = pickle.Unpickler
         compat_mod = getattr(getattr(renpy, "compat", None), "pickle", None)
         compat_cls = getattr(compat_mod, "Unpickler", None) if compat_mod is not None else None
@@ -508,38 +981,141 @@ init python:
                         _save_fixer_to_text(module), _save_fixer_to_text(name)
                     ))
 
-                return base_unpickler.find_class(self, target_mod, name)
+                try:
+                    return base_unpickler.find_class(self, target_mod, name)
+                except (ImportError, AttributeError):
+                    if not allow_stubs:
+                        raise
+                    stub_label = u"{0}.{1}".format(_save_fixer_to_text(module), _save_fixer_to_text(name))
+                    if stub_label not in stubbed_hits:
+                        stubbed_hits.append(stub_label)
+                    return _save_fixer_make_missing_stub(stub_cache, target_mod, name)
 
         obj = _LocalSafeUnpickler(io.BytesIO(log_data)).load()
-        return obj, renamed_hits
+        return obj, renamed_hits, stubbed_hits
 
-    def _save_fixer_get_say_info(rb):
+    def _save_fixer_get_deleted_sentinel():
+        if _save_fixer_deleted_sentinel_cache[1]:
+            return _save_fixer_deleted_sentinel_cache[0]
+        rb_mod = getattr(renpy, "rollback", None)
+        val = getattr(rb_mod, "deleted", None) if rb_mod is not None else None
+        _save_fixer_deleted_sentinel_cache[0] = val
+        _save_fixer_deleted_sentinel_cache[1] = True
+        return val
+
+    def _save_fixer_is_deleted(val, deleted_sentinel):
+        if val is None:
+            return False
+        if deleted_sentinel is not None and val is deleted_sentinel:
+            return True
+        if type(val).__name__ == "Sentinel":
+            if getattr(val, "name", None) in ("deleted", u"deleted"):
+                return True
+        return False
+
+    def _save_fixer_get_say_info(rb, deleted_sentinel=None):
+        if deleted_sentinel is None:
+            deleted_sentinel = _save_fixer_get_deleted_sentinel()
         stores = getattr(rb, "stores", None)
         if not _save_fixer_is_mapping(stores):
-            return None, None
+            return False, None, False, None
         st = stores.get("store")
         if not _save_fixer_is_mapping(st):
-            return None, None
-        raw_who = st.get("_last_say_who")
-        who = _save_fixer_to_text(raw_who) if raw_who is not None else None
-        if "_last_say_what" not in st:
-            return who, None
-        raw_what = st.get("_last_say_what")
-        what = _save_fixer_to_text(raw_what) if raw_what is not None else None
-        return who, what
+            return False, None, False, None
+
+        who_present = "_last_say_who" in st
+        who = None
+        if who_present:
+            raw_who = st.get("_last_say_who")
+            if _save_fixer_is_deleted(raw_who, deleted_sentinel):
+                who_present = False
+            elif raw_who is not None:
+                who = _save_fixer_to_text(raw_who)
+
+        what_present = "_last_say_what" in st
+        what = None
+        if what_present:
+            raw_what = st.get("_last_say_what")
+            if _save_fixer_is_deleted(raw_what, deleted_sentinel):
+                what_present = False
+            elif raw_what is not None:
+                what = _save_fixer_to_text(raw_what)
+
+        return who_present, who, what_present, what
+
+    def _save_fixer_extract_say_table(entries, roots=None):
+        deleted_sentinel = _save_fixer_get_deleted_sentinel()
+        n = len(entries)
+        result = [(None, None)] * n
+
+        cur_who = None
+        cur_what = None
+        if _save_fixer_is_mapping(roots):
+            rw = None
+            rt = None
+            if "store._last_say_who" in roots:
+                rw = roots.get("store._last_say_who")
+            else:
+                try:
+                    rw = roots.get(("store", "_last_say_who"))
+                except Exception:
+                    rw = None
+            if "store._last_say_what" in roots:
+                rt = roots.get("store._last_say_what")
+            else:
+                try:
+                    rt = roots.get(("store", "_last_say_what"))
+                except Exception:
+                    rt = None
+            if not _save_fixer_is_deleted(rw, deleted_sentinel) and rw is not None:
+                cur_who = _save_fixer_to_text(rw)
+            if not _save_fixer_is_deleted(rt, deleted_sentinel) and rt is not None:
+                cur_what = _save_fixer_to_text(rt)
+
+        for i in range(n - 1, -1, -1):
+            result[i] = (cur_who, cur_what)
+            who_present, who, what_present, what = _save_fixer_get_say_info(entries[i], deleted_sentinel)
+            if who_present:
+                cur_who = who
+            if what_present:
+                cur_what = what
+
+        return result
 
     def _save_fixer_build_index(namemap):
         say_type = getattr(getattr(renpy, "ast", None), "Say", None)
         index = {
+            # Оригинальные индексы (только не-tl узлы)
             "by_exact": {},
             "by_punct": {},
             "by_norm": {},
             "by_base_punct": {},
             "by_base_norm": {},
+            "by_global_exact": {},
+            "by_global_punct": {},
+            "by_global_norm": {},
+            # Резервные tl-индексы (только tl-узлы)
+            "by_tl_base_punct": {},
+            "by_tl_base_norm": {},
+            "by_tl_global_exact": {},
+            "by_tl_global_punct": {},
+            "by_tl_global_norm": {},
             "seq_by_file": {},
             "seq_by_base": {},
+            "labels": [],
+            "tl_orig_map": {},
+            "orig_say_count": 0,
+            "tl_say_count": 0,
         }
         for k, v in _save_fixer_iter_items(namemap):
+            if isinstance(k, _SAVE_FIXER_STR_TYPES) and k and not k.startswith("_save_fixer_"):
+                if not _save_fixer_is_critical_label(k):
+                    index["labels"].append(k)
+            ident = getattr(v, "identifier", None)
+            if ident and getattr(v, "language", None) is None:
+                orig_k = _save_fixer_node_key(getattr(v, "name", k))
+                if orig_k is not None and not isinstance(orig_k, _SAVE_FIXER_STR_TYPES):
+                    index["tl_orig_map"][ident] = orig_k
             if say_type is not None and not isinstance(v, say_type):
                 continue
             if say_type is None and not (hasattr(v, "name") and hasattr(v, "who") and hasattr(v, "what")):
@@ -551,6 +1127,10 @@ init python:
             if _save_fixer_is_critical_label(node_key):
                 continue
             fpath = _save_fixer_norm_path(node_key[0])
+            flow = fpath.lower()
+            if flow.startswith(u"common/") or flow.startswith(u"renpy/common/") or flow.startswith(u"renpy/"):
+                continue
+            is_tl_node = _save_fixer_is_tl_path(fpath)
             base = _save_fixer_basename(fpath)
             raw_who = getattr(v, "who", None)
             who = _save_fixer_to_text(raw_who) if raw_who is not None else None
@@ -558,8 +1138,12 @@ init python:
             pwhat = _save_fixer_norm_text_keep_punct(what)
             nwhat = _save_fixer_norm_text(what)
             linenum = getattr(v, "linenumber", None)
-            if not isinstance(linenum, int):
+            if not isinstance(linenum, _SAVE_FIXER_INT_TYPES):
                 linenum = _save_fixer_extract_line_hint(node_key) or 0
+            lang = getattr(v, "language", None)
+            if lang is None:
+                lang = _save_fixer_tl_lang_from_path(fpath)
+            lang_s = _save_fixer_to_text(lang) if lang is not None else u""
 
             entry = {
                 "name": node_key,
@@ -570,13 +1154,57 @@ init python:
                 "pwhat": pwhat,
                 "nwhat": nwhat,
                 "line": linenum,
+                "identifier": _save_fixer_to_text(ident) if ident else u"",
+                "lang": lang_s,
             }
 
-            index["by_exact"].setdefault((fpath, who, what), []).append(entry)
-            index["by_punct"].setdefault((fpath, who, pwhat), []).append(entry)
-            index["by_norm"].setdefault((fpath, who, nwhat), []).append(entry)
-            index["by_base_punct"].setdefault((base, who, pwhat), []).append(entry)
-            index["by_base_norm"].setdefault((base, who, nwhat), []).append(entry)
+            if is_tl_node:
+                index["tl_say_count"] += 1
+                index["by_tl_base_punct"].setdefault((base, who, pwhat), []).append(entry)
+                index["by_tl_base_norm"].setdefault((base, who, nwhat), []).append(entry)
+                index["by_tl_global_exact"].setdefault((who, what), []).append(entry)
+                index["by_tl_global_punct"].setdefault((who, pwhat), []).append(entry)
+                if len(nwhat) >= 8:
+                    index["by_tl_global_norm"].setdefault((who, nwhat), []).append(entry)
+            else:
+                index["orig_say_count"] += 1
+                index["by_exact"].setdefault((fpath, who, what), []).append(entry)
+                index["by_punct"].setdefault((fpath, who, pwhat), []).append(entry)
+                index["by_norm"].setdefault((fpath, who, nwhat), []).append(entry)
+                index["by_base_punct"].setdefault((base, who, pwhat), []).append(entry)
+                index["by_base_norm"].setdefault((base, who, nwhat), []).append(entry)
+                index["by_global_exact"].setdefault((who, what), []).append(entry)
+                index["by_global_punct"].setdefault((who, pwhat), []).append(entry)
+                if len(nwhat) >= 8:
+                    index["by_global_norm"].setdefault((who, nwhat), []).append(entry)
+
+            say_filter = getattr(getattr(renpy, "config", None), "say_menu_text_filter", None)
+            if callable(say_filter):
+                try:
+                    fwhat = _save_fixer_to_text(say_filter(what))
+                except Exception:
+                    fwhat = what
+                if fwhat != what:
+                    fpwhat = _save_fixer_norm_text_keep_punct(fwhat)
+                    fnwhat = _save_fixer_norm_text(fwhat)
+                    if is_tl_node:
+                        index["by_tl_base_punct"].setdefault((base, who, fpwhat), []).append(entry)
+                        index["by_tl_base_norm"].setdefault((base, who, fnwhat), []).append(entry)
+                        index["by_tl_global_exact"].setdefault((who, fwhat), []).append(entry)
+                        index["by_tl_global_punct"].setdefault((who, fpwhat), []).append(entry)
+                        if len(fnwhat) >= 8:
+                            index["by_tl_global_norm"].setdefault((who, fnwhat), []).append(entry)
+                    else:
+                        index["by_exact"].setdefault((fpath, who, fwhat), []).append(entry)
+                        index["by_punct"].setdefault((fpath, who, fpwhat), []).append(entry)
+                        index["by_norm"].setdefault((fpath, who, fnwhat), []).append(entry)
+                        index["by_base_punct"].setdefault((base, who, fpwhat), []).append(entry)
+                        index["by_base_norm"].setdefault((base, who, fnwhat), []).append(entry)
+                        index["by_global_exact"].setdefault((who, fwhat), []).append(entry)
+                        index["by_global_punct"].setdefault((who, fpwhat), []).append(entry)
+                        if len(fnwhat) >= 8:
+                            index["by_global_norm"].setdefault((who, fnwhat), []).append(entry)
+
             index["seq_by_file"].setdefault(fpath, []).append(entry)
             index["seq_by_base"].setdefault(base, []).append(entry)
 
@@ -594,19 +1222,20 @@ init python:
 
         return index
 
-    def _save_fixer_get_neighbors(log_entries, idx, radius=3):
+    def _save_fixer_get_neighbors(say_table, idx, radius=3):
         prev_ctx = []
         next_ctx = []
+        n = len(say_table)
         start = max(0, idx - radius)
         for j in range(start, idx):
-            w, t = _save_fixer_get_say_info(log_entries[j])
+            w, t = say_table[j]
             if t is not None:
                 item = (w, _save_fixer_norm_text_keep_punct(t))
                 if not prev_ctx or prev_ctx[-1] != item:
                     prev_ctx.append(item)
-        end = min(len(log_entries), idx + radius + 1)
+        end = min(n, idx + radius + 1)
         for j in range(idx + 1, end):
-            w, t = _save_fixer_get_say_info(log_entries[j])
+            w, t = say_table[j]
             if t is not None:
                 item = (w, _save_fixer_norm_text_keep_punct(t))
                 if not next_ctx or next_ctx[-1] != item:
@@ -614,11 +1243,6 @@ init python:
         return prev_ctx[-3:], next_ctx[:3]
 
     def _save_fixer_pick_candidate(candidates, seq, prev_ctx, next_ctx, pos_key="_pos", require_context=False):
-        """Выбирает кандидата строго без угадывания:
-        - критические метки отбрасываются;
-        - при нескольких кандидатах требуется положительный уникальный счёт по контексту;
-        - при ничьей или нулевом контексте возвращается None.
-        """
         safe_cands = [e for e in candidates if not _save_fixer_is_critical_label(e["name"])]
         if not safe_cands:
             return None
@@ -633,7 +1257,7 @@ init python:
         for entry in safe_cands:
             score = 0
             pos = entry.get(pos_key)
-            if seq is not None and isinstance(pos, int):
+            if seq is not None and isinstance(pos, _SAVE_FIXER_INT_TYPES):
                 for offset, expected in enumerate(reversed(prev_ctx), 1):
                     p = pos - offset
                     if p >= 0:
@@ -658,11 +1282,157 @@ init python:
             return None
         return best_entry["name"]
 
-    def _save_fixer_window_match(seq, prev_ctx):
-        """Ищет единственное строгое совпадение окна предыдущих реплик в файле."""
-        if not seq or not prev_ctx:
+    def _save_fixer_pick_candidate_global(candidates, seq_by_file, prev_ctx, next_ctx, namemap, require_context=False):
+        safe_cands = [
+            e for e in candidates
+            if not _save_fixer_is_critical_label(e["name"])
+            and _save_fixer_is_entry_loadable(e["name"], namemap)
+        ]
+        if not safe_cands:
             return None
-        for win_len in range(min(3, len(prev_ctx)), 0, -1):
+        if len(safe_cands) == 1 and not require_context:
+            return safe_cands[0]["name"]
+
+        best_entry = None
+        best_score = 0
+        tied = False
+
+        for entry in safe_cands:
+            seq = seq_by_file.get(entry.get("file"))
+            pos = entry.get("_pos")
+            score = 0
+            if seq is not None and isinstance(pos, _SAVE_FIXER_INT_TYPES):
+                for offset, expected in enumerate(reversed(prev_ctx), 1):
+                    p = pos - offset
+                    if p >= 0:
+                        if (seq[p]["who"], seq[p]["pwhat"]) == expected:
+                            score += 10 - offset
+                for offset, expected in enumerate(next_ctx, 1):
+                    p = pos + offset
+                    if p < len(seq):
+                        if (seq[p]["who"], seq[p]["pwhat"]) == expected:
+                            score += 10 - offset
+            if score > best_score:
+                best_score = score
+                best_entry = entry
+                tied = False
+            elif score == best_score and score > 0:
+                tied = True
+
+        if best_entry is None or best_score <= 0 or tied:
+            return None
+        return best_entry["name"]
+
+    def _save_fixer_get_preferred_language():
+        """Возвращает текущий язык игры (preferences.language) или пустую строку."""
+        try:
+            prefs = getattr(renpy.game, "preferences", None)
+            lang = getattr(prefs, "language", None) if prefs is not None else None
+            return _save_fixer_to_text(lang) if lang else u""
+        except Exception:
+            return u""
+
+    def _save_fixer_pick_tl_candidate(candidates, namemap, prev_ctx=None, next_ctx=None, require_context=False):
+        """Выбор tl-кандидата среди нескольких:
+          - отбрасываем критические и не-loadable;
+          - при require_context=True требуем, чтобы контекст был непуст (хотя бы одна соседняя реплика);
+          - кандидаты с ОДИНАКОВЫМ НЕПУСТЫМ identifier — не ничья (один узел в разных языках);
+          - при РАЗНЫХ identifier: если язык не задан — None (отказ), иначе предпочесть текущий язык;
+          - если после этого остался один кандидат — вернуть его; если несколько — None.
+        """
+        if not candidates:
+            return None
+        safe_cands = [
+            e for e in candidates
+            if not _save_fixer_is_critical_label(e["name"])
+            and _save_fixer_is_entry_loadable(e["name"], namemap)
+        ]
+        if not safe_cands:
+            return None
+
+        # Контекстная проверка (если требуется).
+        if require_context:
+            ctx_prev = prev_ctx or []
+            ctx_next = next_ctx or []
+            if not ctx_prev and not ctx_next:
+                return None
+
+        if len(safe_cands) == 1:
+            return safe_cands[0]["name"]
+
+        # Группируем по identifier (если он есть). Одинаковый НЕПУСТОЙ identifier = один и тот же оригинал.
+        idents = set()
+        for e in safe_cands:
+            ident = e.get("identifier") or u""
+            if ident:
+                idents.add(ident)
+        if len(idents) == 1 and all(e.get("identifier") for e in safe_cands):
+            # Один и тот же оригинальный узел в разных языках — не ничья.
+            # Выбираем одного: приоритет — текущий язык, иначе первого.
+            pref_lang = _save_fixer_get_preferred_language()
+            if pref_lang:
+                for e in safe_cands:
+                    if e.get("lang") == pref_lang:
+                        return e["name"]
+            return safe_cands[0]["name"]
+
+        # Разные identifier (или identifier отсутствует у части) — возможна неоднозначность.
+        pref_lang = _save_fixer_get_preferred_language()
+        if not pref_lang:
+            return None
+        lang_cands = [e for e in safe_cands if e.get("lang") == pref_lang]
+        if len(lang_cands) == 1:
+            return lang_cands[0]["name"]
+        return None
+
+    def _save_fixer_tier4_label_fallback(cur_key, ctx, index, namemap):
+        """Tier 4: запасной поиск ближайшей существующей строковой метки
+        по return_stack, базовому имени файла или префиксу старого имени метки.
+        При неоднозначности возвращает None (отказ от угадывания).
+        """
+        labels = index.get("labels", [])
+        if not labels:
+            return None
+
+        ret_stack = getattr(ctx, "return_stack", None)
+        if _save_fixer_is_seq(ret_stack):
+            for ret_id in reversed(ret_stack):
+                if isinstance(ret_id, _SAVE_FIXER_STR_TYPES) and not _save_fixer_is_critical_label(ret_id):
+                    if _save_fixer_is_entry_loadable(ret_id, namemap):
+                        return ret_id
+
+        stem = u""
+        if isinstance(cur_key, tuple) and len(cur_key) >= 1 and isinstance(cur_key[0], _SAVE_FIXER_STR_TYPES):
+            bname = _save_fixer_basename(cur_key[0])
+            stem = os.path.splitext(bname)[0].lower()
+        elif isinstance(cur_key, _SAVE_FIXER_STR_TYPES):
+            stem = _save_fixer_to_text(cur_key).lower()
+
+        if stem and len(stem) >= 4:
+            exact_hits = []
+            for lbl in labels:
+                ll = _save_fixer_to_text(lbl).lower()
+                if ll == stem or ll.startswith(stem + u"_") or (u"_" + stem) in ll:
+                    if _save_fixer_is_entry_loadable(lbl, namemap):
+                        exact_hits.append(lbl)
+            if len(exact_hits) == 1:
+                return exact_hits[0]
+            if exact_hits:
+                return None
+
+        return None
+
+    def _save_fixer_window_match(seq, prev_ctx, next_ctx=None):
+        """Ищет единственное строгое совпадение окна предыдущих реплик в файле.
+        Ужесточено:
+          - min win_len = 2 (win_len=1 слишком легко даёт ложные совпадения);
+          - если передан next_ctx, требует совпадения хотя бы одной реплики после кандидата.
+        Возвращает name (str) или None.
+        """
+        if not seq or not prev_ctx or len(prev_ctx) < 2:
+            return None
+        max_win = min(3, len(prev_ctx))
+        for win_len in range(max_win, 1, -1):
             window = prev_ctx[-win_len:]
             matches = []
             for pos in range(win_len, len(seq)):
@@ -672,13 +1442,185 @@ init python:
                     if (e["who"], e["pwhat"]) != window[k]:
                         ok = False
                         break
-                if ok and not _save_fixer_is_critical_label(seq[pos]["name"]):
-                    matches.append(seq[pos])
+                if not ok:
+                    continue
+                if _save_fixer_is_critical_label(seq[pos]["name"]):
+                    continue
+                if next_ctx:
+                    expected_next = next_ctx[0]
+                    if pos + 1 >= len(seq):
+                        continue
+                    actual_next = (seq[pos + 1]["who"], seq[pos + 1]["pwhat"])
+                    if actual_next != expected_next:
+                        continue
+                matches.append(seq[pos])
             if len(matches) == 1:
                 return matches[0]["name"]
         return None
 
-    def _save_fixer_remap_log(log, namemap):
+    def _save_fixer_is_entry_loadable(node_id, namemap):
+        script_obj = getattr(getattr(renpy, "game", None), "script", None)
+        has_label_fn = getattr(script_obj, "has_label", None)
+        if callable(has_label_fn):
+            if node_id is None:
+                return False
+            try:
+                return bool(has_label_fn(node_id))
+            except Exception:
+                return False
+        return _save_fixer_is_valid_node_id(node_id, namemap)
+
+    def _save_fixer_has_loadable_point(log, namemap):
+        entries = getattr(log, "log", None)
+        if not _save_fixer_is_seq(entries) or len(entries) == 0:
+            return False
+        for rb in entries:
+            ctx = getattr(rb, "context", None)
+            cur = getattr(ctx, "current", None) if ctx is not None else None
+            if _save_fixer_is_entry_loadable(cur, namemap):
+                return True
+        return False
+
+    def _save_fixer_clean_call_stacks(ctx, namemap, resolved_map):
+        """Синхронно очищает return_stack и параллельные стеки Ren'Py:
+        call_location_stack, dynamic_stack (длина len(return_stack) + 2) и abnormal_stack.
+        При нарушенном инварианте длины обрезает/усекает безопасно, а не игнорирует.
+        """
+        ret_stack = getattr(ctx, "return_stack", None)
+        if not _save_fixer_is_seq(ret_stack) or len(ret_stack) == 0:
+            return 0, 0
+
+        n = len(ret_stack)
+        call_loc_stack = getattr(ctx, "call_location_stack", None)
+        dyn_stack = getattr(ctx, "dynamic_stack", None)
+        abn_stack = getattr(ctx, "abnormal_stack", None)
+
+        has_call_loc = _save_fixer_is_seq(call_loc_stack) and len(call_loc_stack) >= n
+        has_dyn = _save_fixer_is_seq(dyn_stack) and len(dyn_stack) >= n + 2
+        has_abn = _save_fixer_is_seq(abn_stack) and len(abn_stack) >= n
+
+        new_ret = []
+        new_call_loc = [] if has_call_loc else None
+        new_dyn = [dyn_stack[0], dyn_stack[1]] if has_dyn else None
+        new_abn = [] if has_abn else None
+
+        cleaned = 0
+        opaque_kept = 0
+
+        for idx, ret_id in enumerate(ret_stack):
+            keep_item = None
+            keep = False
+
+            if not _save_fixer_is_script_node_id(ret_id):
+                keep = True
+                keep_item = ret_id
+                opaque_kept += 1
+            elif _save_fixer_is_valid_node_id(ret_id, namemap):
+                keep = True
+                keep_item = ret_id
+            else:
+                ret_key = _save_fixer_node_key(ret_id)
+                if ret_key is not None and _save_fixer_safe_in(ret_key, resolved_map):
+                    target = resolved_map[ret_key]
+                    # Защита: critical в resolved_map не попадает (мы явно исключаем
+                    # critical при заполнении). Оставляем проверку на будущее, если
+                    # логика resolved_map изменится.
+                    if not _save_fixer_is_critical_label(target):
+                        keep = True
+                        keep_item = target
+                        cleaned += 1
+                    else:
+                        keep = True
+                        keep_item = ret_id
+                else:
+                    cleaned += 1
+
+            if keep:
+                new_ret.append(keep_item)
+                if has_call_loc:
+                    new_call_loc.append(call_loc_stack[idx])
+                if has_dyn:
+                    new_dyn.append(dyn_stack[idx + 2])
+                if has_abn:
+                    new_abn.append(abn_stack[idx])
+
+        ctx.return_stack = new_ret
+        if has_call_loc:
+            ctx.call_location_stack = new_call_loc
+        if has_dyn:
+            ctx.dynamic_stack = new_dyn
+        if has_abn:
+            ctx.abnormal_stack = new_abn
+
+        return cleaned, opaque_kept
+
+    def _save_fixer_rollback_roots_in_memory(removed_entries, roots):
+        if not _save_fixer_is_mapping(roots) or not removed_entries:
+            return
+        deleted_sentinel = _save_fixer_get_deleted_sentinel()
+        for rb in reversed(removed_entries):
+            stores = getattr(rb, "stores", None)
+            if not _save_fixer_is_mapping(stores):
+                continue
+            for store_name, changes in _save_fixer_iter_items(stores):
+                if not _save_fixer_is_mapping(changes):
+                    continue
+                prefix = _save_fixer_to_text(store_name) + u"."
+                for var_name, old_val in _save_fixer_iter_items(changes):
+                    key = prefix + _save_fixer_to_text(var_name)
+                    if _save_fixer_is_deleted(old_val, deleted_sentinel):
+                        try:
+                            if key in roots:
+                                del roots[key]
+                        except Exception:
+                            pass
+                    else:
+                        try:
+                            roots[key] = old_val
+                        except Exception:
+                            pass
+
+    def _save_fixer_collect_unknown_root_keys(roots, max_samples=30):
+        """Read-only: возвращает (count, samples) ключей roots, которых нет в текущем
+        renpy.store. Префикс 'store.' отрезается; подсторы (store.sub.foo) пропускаются.
+        Ничего в roots не изменяется и не удаляется.
+        """
+        samples = []
+        count = 0
+        if not _save_fixer_is_mapping(roots):
+            return 0, samples
+        for k in roots.keys():
+            name = None
+            if isinstance(k, _SAVE_FIXER_STR_TYPES):
+                s = _save_fixer_to_text(k)
+                if s.startswith(u"store."):
+                    name = s[len(u"store."):]
+                else:
+                    # Не store.* — пропускаем (другие сторы, служебные ключи и т.п.).
+                    continue
+            elif isinstance(k, tuple) and len(k) == 2 and isinstance(k[0], _SAVE_FIXER_STR_TYPES):
+                if _save_fixer_to_text(k[0]) == u"store":
+                    name = _save_fixer_to_text(k[1])
+                else:
+                    continue
+            else:
+                continue
+            if not name:
+                continue
+            if u"." in name:
+                # Подстор (store.sub.foo) — аккуратно пропускаем, чтобы не гадать.
+                continue
+            try:
+                exists = hasattr(renpy.store, name)
+            except Exception:
+                exists = True
+            if not exists:
+                count += 1
+                if len(samples) < max_samples:
+                    samples.append(u"store." + name)
+        return count, samples
+
+    def _save_fixer_remap_log(log, namemap, roots=None):
         index = _save_fixer_build_index(namemap)
         entries = getattr(log, "log", None)
         if not _save_fixer_is_seq(entries):
@@ -689,6 +1631,24 @@ init python:
                 "return_cleaned": 0,
                 "return_opaque_kept": 0,
                 "rolled_back": 0,
+                "tl_resolved_count": 0,
+                "indexed_orig_say": index.get("orig_say_count", 0),
+                "indexed_tl_say": index.get("tl_say_count", 0),
+                "indexed_labels_count": len(index.get("labels", [])),
+                "non_empty_say_entries": 0,
+                "tiers": {
+                    "tier1_exact": 0,
+                    "tier1_window": 0,
+                    "tier2_crossfile": 0,
+                    "tier3_fuzzy": 0,
+                    "tier5_tl_fallback": 0,
+                    "tier4_label": 0,
+                },
+                "primary_tier": u"none",
+                "stacks_before": None,
+                "stacks_after": None,
+                "missing_samples": [],
+                "remapped_samples": [],
             }
 
         stats = {
@@ -698,37 +1658,43 @@ init python:
             "return_cleaned": 0,
             "return_opaque_kept": 0,
             "rolled_back": 0,
+            "tiers": {
+                "tier1_exact": 0,
+                "tier1_window": 0,
+                "tier2_crossfile": 0,
+                "tier3_fuzzy": 0,
+                "tier5_tl_fallback": 0,
+                "tier4_label": 0,
+            },
+            "primary_tier": u"none",
+            "tl_resolved_count": 0,
+            "indexed_orig_say": index.get("orig_say_count", 0),
+            "indexed_tl_say": index.get("tl_say_count", 0),
+            "indexed_labels_count": len(index.get("labels", [])),
+            "non_empty_say_entries": 0,
+            "stacks_before": None,
+            "stacks_after": None,
+            "missing_samples": [],
+            "remapped_samples": [],
         }
+        missing_seen = set()
         resolved_map = {}
+        say_table = _save_fixer_extract_say_table(entries, roots)
+        non_empty_count = 0
+        for _w, _t in say_table:
+            if _t is not None and _t != u"":
+                non_empty_count += 1
+        stats["non_empty_say_entries"] = non_empty_count
+        if len(entries) > 0:
+            stats["stacks_before"] = _save_fixer_stack_lengths(getattr(entries[-1], "context", None))
 
+        # === Проход 1: ремап ctx.current по всем записям, наполняем resolved_map ===
+        # clean_call_stacks здесь НЕ вызывается — иначе кадр возврата, ссылающийся
+        # на узел, который будет восстановлен на более поздней записи, удалится раньше времени.
         for i, rb in enumerate(entries):
             ctx = getattr(rb, "context", None)
             if ctx is None:
                 continue
-
-            # Безопасная обработка return_stack:
-            # непрозрачные и unhashable элементы сохраняются без падения и удаления.
-            ret_stack = getattr(ctx, "return_stack", None)
-            if _save_fixer_is_seq(ret_stack) and len(ret_stack) > 0:
-                new_stack = []
-                for ret_id in ret_stack:
-                    if not _save_fixer_is_script_node_id(ret_id):
-                        new_stack.append(ret_id)
-                        stats["return_opaque_kept"] += 1
-                    elif _save_fixer_is_valid_node_id(ret_id, namemap):
-                        new_stack.append(ret_id)
-                    else:
-                        ret_key = _save_fixer_node_key(ret_id)
-                        if ret_key is not None and _save_fixer_safe_in(ret_key, resolved_map):
-                            target = resolved_map[ret_key]
-                            if not _save_fixer_is_critical_label(target):
-                                new_stack.append(target)
-                                stats["return_cleaned"] += 1
-                            else:
-                                new_stack.append(ret_id)
-                        else:
-                            stats["return_cleaned"] += 1
-                ctx.return_stack = new_stack
 
             current = getattr(ctx, "current", None)
             if _save_fixer_is_valid_node_id(current, namemap):
@@ -740,7 +1706,6 @@ init python:
                 stats["unresolved"] += 1
                 continue
 
-            # Критические метки никогда не ремапятся на случайные реплики.
             if _save_fixer_is_critical_label(cur_key):
                 stats["unresolved"] += 1
                 continue
@@ -755,52 +1720,158 @@ init python:
                 stats["unresolved"] += 1
                 continue
 
-            who, what = _save_fixer_get_say_info(rb)
+            who, what = say_table[i]
             pwhat = _save_fixer_norm_text_keep_punct(what)
             nwhat = _save_fixer_norm_text(what)
-            prev_ctx, next_ctx = _save_fixer_get_neighbors(entries, i)
+            prev_ctx, next_ctx = _save_fixer_get_neighbors(say_table, i)
             seq_file = index["seq_by_file"].get(fpath) if fpath else None
             seq_base = index["seq_by_base"].get(base) if base else None
 
             new_node = None
+            matched_tier = None
 
+            # Tier 1: точное совпадение в том же файле
             if fpath and what is not None:
                 cands = index["by_exact"].get((fpath, who, what))
                 if cands:
                     new_node = _save_fixer_pick_candidate(cands, seq_file, prev_ctx, next_ctx)
+                    if new_node is not None:
+                        matched_tier = "tier1_exact"
 
             if new_node is None and fpath and pwhat:
                 cands = index["by_punct"].get((fpath, who, pwhat))
                 if cands:
                     new_node = _save_fixer_pick_candidate(cands, seq_file, prev_ctx, next_ctx)
+                    if new_node is not None:
+                        matched_tier = "tier1_exact"
 
-            if new_node is None and fpath and nwhat:
-                cands = index["by_norm"].get((fpath, who, nwhat))
-                if cands:
-                    new_node = _save_fixer_pick_candidate(cands, seq_file, prev_ctx, next_ctx, require_context=True)
-
+            # Tier 1b: окно соседних реплик — отдельный счётчик tier1_window
             if new_node is None and seq_file and prev_ctx:
-                new_node = _save_fixer_window_match(seq_file, prev_ctx)
+                new_node = _save_fixer_window_match(seq_file, prev_ctx, next_ctx)
+                if new_node is not None:
+                    matched_tier = "tier1_window"
 
+            # Tier 2: кросс-файловое точное совпадение
             if new_node is None and base and pwhat:
                 cands = index["by_base_punct"].get((base, who, pwhat))
                 if cands:
                     new_node = _save_fixer_pick_candidate(cands, seq_base, prev_ctx, next_ctx, pos_key="_base_pos")
+                    if new_node is not None:
+                        matched_tier = "tier2_crossfile"
 
-            if new_node is None and base and nwhat:
+            if new_node is None and what is not None:
+                cands = index["by_global_exact"].get((who, what))
+                if cands:
+                    new_node = _save_fixer_pick_candidate_global(cands, index["seq_by_file"], prev_ctx, next_ctx, namemap)
+                    if new_node is not None:
+                        matched_tier = "tier2_crossfile"
+
+            if new_node is None and pwhat:
+                cands = index["by_global_punct"].get((who, pwhat))
+                if cands:
+                    new_node = _save_fixer_pick_candidate_global(cands, index["seq_by_file"], prev_ctx, next_ctx, namemap)
+                    if new_node is not None:
+                        matched_tier = "tier2_crossfile"
+
+            # Tier 3: нормализованное/нечёткое совпадение (всегда с контекстом)
+            if new_node is None and fpath and nwhat and len(nwhat) >= 8:
+                cands = index["by_norm"].get((fpath, who, nwhat))
+                if cands:
+                    new_node = _save_fixer_pick_candidate(cands, seq_file, prev_ctx, next_ctx, require_context=True)
+                    if new_node is not None:
+                        matched_tier = "tier3_fuzzy"
+
+            if new_node is None and base and nwhat and len(nwhat) >= 8:
                 cands = index["by_base_norm"].get((base, who, nwhat))
                 if cands:
                     new_node = _save_fixer_pick_candidate(cands, seq_base, prev_ctx, next_ctx, pos_key="_base_pos", require_context=True)
+                    if new_node is not None:
+                        matched_tier = "tier3_fuzzy"
 
-            if new_node is not None and not _save_fixer_is_critical_label(new_node):
+            if new_node is None and nwhat and len(nwhat) >= 8:
+                cands = index["by_global_norm"].get((who, nwhat))
+                if cands:
+                    new_node = _save_fixer_pick_candidate_global(cands, index["seq_by_file"], prev_ctx, next_ctx, namemap, require_context=True)
+                    if new_node is not None:
+                        matched_tier = "tier3_fuzzy"
+
+            # Tier 5 (tl-fallback): после tier3, до tier4.
+            # Порядок: by_tl_base_punct -> by_tl_base_norm -> by_tl_global_exact
+            #          -> by_tl_global_punct -> by_tl_global_norm (с require_context=True).
+            if new_node is None and base and pwhat:
+                cands = index["by_tl_base_punct"].get((base, who, pwhat))
+                if cands:
+                    new_node = _save_fixer_pick_tl_candidate(cands, namemap, prev_ctx=prev_ctx, next_ctx=next_ctx, require_context=False)
+                    if new_node is not None:
+                        matched_tier = "tier5_tl_fallback"
+            if new_node is None and base and nwhat and len(nwhat) >= 8:
+                cands = index["by_tl_base_norm"].get((base, who, nwhat))
+                if cands:
+                    new_node = _save_fixer_pick_tl_candidate(cands, namemap, prev_ctx=prev_ctx, next_ctx=next_ctx, require_context=True)
+                    if new_node is not None:
+                        matched_tier = "tier5_tl_fallback"
+            if new_node is None and what is not None:
+                cands = index["by_tl_global_exact"].get((who, what))
+                if cands:
+                    new_node = _save_fixer_pick_tl_candidate(cands, namemap, prev_ctx=prev_ctx, next_ctx=next_ctx, require_context=False)
+                    if new_node is not None:
+                        matched_tier = "tier5_tl_fallback"
+            if new_node is None and pwhat:
+                cands = index["by_tl_global_punct"].get((who, pwhat))
+                if cands:
+                    new_node = _save_fixer_pick_tl_candidate(cands, namemap, prev_ctx=prev_ctx, next_ctx=next_ctx, require_context=False)
+                    if new_node is not None:
+                        matched_tier = "tier5_tl_fallback"
+            if new_node is None and nwhat and len(nwhat) >= 8:
+                cands = index["by_tl_global_norm"].get((who, nwhat))
+                if cands:
+                    new_node = _save_fixer_pick_tl_candidate(cands, namemap, prev_ctx=prev_ctx, next_ctx=next_ctx, require_context=True)
+                    if new_node is not None:
+                        matched_tier = "tier5_tl_fallback"
+
+            # Tier 4: только для последней записи, если диалог не нашёлся
+            if new_node is None and i == len(entries) - 1:
+                new_node = _save_fixer_tier4_label_fallback(cur_key, ctx, index, namemap)
+                if new_node is not None:
+                    matched_tier = "tier4_label"
+
+            if new_node is not None and not _save_fixer_is_critical_label(new_node) and _save_fixer_is_entry_loadable(new_node, namemap):
+                orig_node, tl_resolved = _save_fixer_resolve_tl_to_orig(new_node, namemap, index.get("tl_orig_map"))
+                if tl_resolved:
+                    new_node = orig_node
+                    stats["tl_resolved_count"] += 1
                 if _save_fixer_is_hashable(cur_key):
                     resolved_map[cur_key] = new_node
                 ctx.current = new_node
                 stats["remapped"] += 1
+                if matched_tier in stats["tiers"]:
+                    stats["tiers"][matched_tier] += 1
+                if len(stats["remapped_samples"]) < 15:
+                    tier_tag = _save_fixer_to_text(matched_tier or u"unknown")
+                    if tl_resolved:
+                        tier_tag = tier_tag + u"->orig"
+                    stats["remapped_samples"].append(u"{0} -> {1} [{2}]".format(
+                        _save_fixer_to_text(cur_key),
+                        _save_fixer_to_text(new_node),
+                        tier_tag,
+                    ))
             else:
                 stats["unresolved"] += 1
+                cur_txt = _save_fixer_to_text(cur_key)
+                if cur_txt not in missing_seen and len(stats["missing_samples"]) < 15:
+                    missing_seen.add(cur_txt)
+                    stats["missing_samples"].append(cur_txt)
 
-        # Откат хвоста к последней валидной некритической точке (не к start/main_menu).
+        # === Проход 2: чистка стеков, когда resolved_map уже полностью заполнен ===
+        for rb in entries:
+            ctx = getattr(rb, "context", None)
+            if ctx is None:
+                continue
+            cleaned_n, opaque_n = _save_fixer_clean_call_stacks(ctx, namemap, resolved_map)
+            stats["return_cleaned"] += cleaned_n
+            stats["return_opaque_kept"] += opaque_n
+
+        # === Проход 3: откат хвоста к последней валидной некритической точке ===
         if len(entries) > 0:
             last_ctx = getattr(entries[-1], "context", None)
             last_cur = getattr(last_ctx, "current", None) if last_ctx is not None else None
@@ -813,19 +1884,59 @@ init python:
                         valid_idx = j
                         break
                 if valid_idx >= 0:
-                    stats["rolled_back"] = len(entries) - 1 - valid_idx
+                    removed = entries[valid_idx + 1:]
+                    removed_hard = 0
+                    for rem_rb in removed:
+                        if getattr(rem_rb, "hard_checkpoint", False):
+                            removed_hard += 1
+                    stats["rolled_back"] = len(removed)
+                    _save_fixer_rollback_roots_in_memory(removed, roots)
                     del entries[valid_idx + 1:]
+                    if removed_hard > 0:
+                        rb_limit = getattr(log, "rollback_limit", None)
+                        if isinstance(rb_limit, _SAVE_FIXER_INT_TYPES):
+                            dec_limit = min(rb_limit, removed_hard)
+                            log.rollback_limit = max(0, rb_limit - dec_limit)
+                            leftover = removed_hard - dec_limit
+                            if leftover > 0:
+                                rb_block = getattr(log, "rollback_block", None)
+                                if isinstance(rb_block, _SAVE_FIXER_INT_TYPES):
+                                    log.rollback_block = max(0, rb_block - leftover)
+                    if hasattr(log, "current") and len(entries) > 0:
+                        log.current = entries[-1]
 
+        # Сброс identifier_cache — всегда после ремапа
+        if hasattr(log, "identifier_cache"):
+            try:
+                log.identifier_cache = None
+            except Exception:
+                pass
+
+        best_t = u"none"
+        best_c = 0
+        for tname in ("tier1_exact", "tier1_window", "tier2_crossfile", "tier3_fuzzy", "tier5_tl_fallback", "tier4_label"):
+            tc = stats["tiers"].get(tname, 0)
+            if tc > best_c:
+                best_c = tc
+                best_t = _save_fixer_to_text(tname)
+        stats["primary_tier"] = best_t
+        if len(entries) > 0:
+            stats["stacks_after"] = _save_fixer_stack_lengths(getattr(entries[-1], "context", None))
         return stats
 
     def _save_fixer_is_recoverable_load_error(exc):
+        """Определяет, относится ли исключение к классу «сломано сохранение / откат некуда»."""
         script_err = getattr(getattr(renpy, "script", None), "ScriptError", None)
         if script_err is not None and isinstance(exc, script_err):
             return True
         msg = _save_fixer_to_text(exc).lower()
+        if u"could not find label" in msg:
+            return True
         if u"couldn't find a place to stop rolling back" in msg:
             return True
-        if u"could not find label" in msg:
+        if u"cannot find a place to stop rolling back" in msg:
+            return True
+        if u"could not find a place to stop rolling back" in msg:
             return True
         return False
 
@@ -840,83 +1951,281 @@ init python:
                     return _save_fixer_to_text(found)
             except Exception:
                 pass
+        ls_mod = getattr(renpy, "loadsave", None)
+        if ls_mod is not None:
+            for fn_name in ("newest_slot", "get_newest_slot"):
+                fn = getattr(ls_mod, fn_name, None)
+                if callable(fn):
+                    try:
+                        found = fn()
+                        if found:
+                            return _save_fixer_to_text(found)
+                    except Exception:
+                        pass
         return u""
 
-    def _save_fixer_retry_load(slot):
+    def _save_fixer_prepare_recovery(slot):
         slot = _save_fixer_resolve_slot(slot)
-        details = _save_fixer_build_error_details(slot)
+        details = _save_fixer_build_player_intro(slot)
+        report = _save_fixer_new_report_data(slot)
+
+        confirmed = _save_fixer_session_get("_save_fixer_confirmed_slot", None)
+
+        def _fail(msg, err_text=None, tb_text=None):
+            report["outcome"] = u"FAILED"
+            report["reason"] = msg
+            if err_text is not None:
+                report["error"] = err_text
+            if tb_text is not None:
+                report["traceback"] = tb_text
+            _save_fixer_session_set("_save_fixer_last_report", _save_fixer_format_report_text(report))
+            return False, msg, details, None
+
         if not slot:
-            return False, u"Не удалось определить слот сохранения для восстановления.", details
+            return _fail(u"Не удалось определить слот сохранения для восстановления.")
+
+        location = getattr(getattr(renpy, "loadsave", None), "location", None)
+        if location is None:
+            return _fail(u"Хранилище сохранений Ren'Py недоступно.")
+
+        newest_loc_fn = getattr(location, "newest", None)
+        if callable(newest_loc_fn):
+            try:
+                if newest_loc_fn(slot) is None:
+                    return _fail(u"Слот сохранения не найден или был удалён.")
+            except Exception:
+                pass
+        else:
+            can_load_fn = getattr(renpy, "can_load", None)
+            if callable(can_load_fn):
+                try:
+                    if not can_load_fn(slot):
+                        return _fail(u"Слот сохранения не найден или был удалён.")
+                except Exception:
+                    pass
 
         try:
-            save_dump = renpy.loadsave.location.load(slot)
-        except _SAVE_FIXER_IO_ERRORS as exc:
-            return False, u"Не удалось прочитать файл сохранения: {0}".format(_save_fixer_to_text(exc)), details
+            save_dump = location.load(slot)
+        except (_SAVE_FIXER_IO_ERRORS + (AttributeError,)) as exc:
+            return _fail(
+                u"Не удалось прочитать файл сохранения: {0}".format(_save_fixer_to_text(exc)),
+                _save_fixer_to_text(exc),
+                _save_fixer_to_text(traceback.format_exc()),
+            )
 
         if isinstance(save_dump, tuple) and len(save_dump) == 2:
             log_data, signature = save_dump
         else:
             log_data = save_dump
             signature = u""
+        if signature is None:
+            signature = u""
+        report["has_signatures"] = bool(signature)
 
-        savetoken = getattr(renpy, "savetoken", None)
-        if signature and savetoken is not None and hasattr(savetoken, "check_load"):
-            try:
-                if not savetoken.check_load(log_data, signature):
-                    return False, u"Проверка подписи сохранения не пройдена. Загрузка отменена из соображений безопасности.", details
-            except Exception as exc:
-                return False, u"Ошибка при проверке подписи сохранения: {0}".format(_save_fixer_to_text(exc)), details
+        if confirmed and confirmed == slot:
+            report["savetoken_result"] = u"confirmed_by_renpy_load (duplicate prompt skipped)"
+            _save_fixer_session_pop("_save_fixer_confirmed_slot", None)
+        else:
+            savetoken = getattr(renpy, "savetoken", None)
+            if savetoken is not None and hasattr(savetoken, "check_load"):
+                try:
+                    if not savetoken.check_load(log_data, signature):
+                        report["savetoken_result"] = u"rejected"
+                        return _fail(u"Проверка подписи сохранения не пройдена. Загрузка отменена из соображений безопасности.")
+                    report["savetoken_result"] = u"passed"
+                except Exception as exc:
+                    report["savetoken_result"] = u"error"
+                    return _fail(
+                        u"Ошибка при проверке подписи сохранения: {0}".format(_save_fixer_to_text(exc)),
+                        _save_fixer_to_text(exc),
+                        _save_fixer_to_text(traceback.format_exc()),
+                    )
+            else:
+                report["savetoken_result"] = u"unavailable"
 
         try:
-            (roots, log), renamed_mods = _save_fixer_safe_loads(log_data)
+            (roots, log), renamed_mods, stubbed_cls = _save_fixer_safe_loads(log_data, allow_stubs=True)
         except ValueError as sec_exc:
             msg = _save_fixer_to_text(sec_exc)
             if u"Blocked unsafe pickle global" in msg:
-                return False, u"Загрузка остановлена: обнаружен небезопасный объект в сохранении.", details
-            return False, u"Файл сохранения повреждён: {0}".format(msg), details
+                return _fail(u"Загрузка остановлена: обнаружен небезопасный объект в сохранении.", msg)
+            return _fail(u"Файл сохранения повреждён: {0}".format(msg), msg, _save_fixer_to_text(traceback.format_exc()))
         except (AttributeError, ImportError) as mod_exc:
-            return False, u"Сохранение ссылается на удалённый класс или модуль: {0}".format(_save_fixer_to_text(mod_exc)), details
+            return _fail(
+                u"Сохранение ссылается на удалённый класс или модуль: {0}".format(_save_fixer_to_text(mod_exc)),
+                _save_fixer_to_text(mod_exc),
+                _save_fixer_to_text(traceback.format_exc()),
+            )
         except Exception as exc:
-            return False, u"Файл сохранения повреждён: {0}".format(_save_fixer_to_text(exc)), details
+            return _fail(
+                u"Файл сохранения повреждён: {0}".format(_save_fixer_to_text(exc)),
+                _save_fixer_to_text(exc),
+                _save_fixer_to_text(traceback.format_exc()),
+            )
+
+        report["renamed_modules"] = list(renamed_mods)
+        report["stubbed_classes"] = list(stubbed_cls)
+        report["roots_count"] = len(roots) if _save_fixer_is_mapping(roots) else 0
+        # Read-only диагностика: ключи roots, которых нет в текущем renpy.store.
+        try:
+            unknown_count, unknown_samples = _save_fixer_collect_unknown_root_keys(roots, max_samples=30)
+        except Exception:
+            unknown_count, unknown_samples = 0, []
+        report["roots_unknown_count"] = unknown_count
+        report["roots_unknown_samples"] = list(unknown_samples)
+        entries_raw = getattr(log, "log", None)
+        report["total_entries"] = len(entries_raw) if _save_fixer_is_seq(entries_raw) else 0
+        report["rollback_limit"] = getattr(log, "rollback_limit", u"unknown")
+        report["rollback_block"] = getattr(log, "rollback_block", u"unknown")
 
         namemap = getattr(getattr(renpy.game, "script", None), "namemap", None)
         if not _save_fixer_is_namemap(namemap):
-            return False, u"Не удалось получить карту скриптов Ren'Py (namemap: {0}).".format(_save_fixer_to_text(type(namemap).__name__)), details
+            return _fail(u"Не удалось получить карту скриптов Ren'Py (namemap: {0}).".format(
+                _save_fixer_to_text(type(namemap).__name__)
+            ))
 
-        stats = _save_fixer_remap_log(log, namemap)
+        stats = _save_fixer_remap_log(log, namemap, roots)
+        report["stacks_before"] = stats.get("stacks_before")
+        report["stacks_after"] = stats.get("stacks_after")
+        report["indexed_orig_say"] = stats.get("indexed_orig_say", 0)
+        report["indexed_tl_say"] = stats.get("indexed_tl_say", 0)
+        report["indexed_labels_count"] = stats.get("indexed_labels_count", 0)
+        report["non_empty_say_entries"] = stats.get("non_empty_say_entries", 0)
+        report["missing_samples"] = stats.get("missing_samples", [])
+        report["remapped_samples"] = stats.get("remapped_samples", [])
+        report["tiers"] = dict(stats.get("tiers", {}))
+        report["tl_resolved_count"] = stats.get("tl_resolved_count", 0)
+        report["unmatched"] = stats.get("unresolved", 0)
+        report["remapped_count"] = stats.get("remapped", 0)
+        report["tail_trimmed_count"] = stats.get("rolled_back", 0)
+        report["removed_bad_returns"] = stats.get("return_cleaned", 0)
+        report["preserved_opaque"] = stats.get("return_opaque_kept", 0)
+
+        # Человекочитаемая сводка для details экрана. Без технических терминов.
+        human_lines = []
+        if not _save_fixer_has_loadable_point(log, namemap):
+            human_lines.append(u"Состояние игры не удалось привязать к текущей версии.")
+            human_lines.append(u"")
+            human_lines.append(u"Что делать:")
+            human_lines.append(u"  • Нажмите «В главное меню» и попробуйте более старое сохранение.")
+            human_lines.append(u"  • Если старого сохранения нет — начните новую игру.")
+            human_lines.append(u"  • Исходный слот сохранения не будет изменён.")
+            _fail_msg = u"В истории сохранения не осталось ни одной допустимой точки для возврата (has_label)."
+            report["outcome"] = u"FAILED"
+            report["reason"] = _fail_msg
+            _save_fixer_session_set("_save_fixer_last_report", _save_fixer_format_report_text(report))
+            return False, _fail_msg, u"\n".join(human_lines), None
+
+        remapped_e = stats.get("remapped", 0)
+        total_e = report.get("total_entries", 0)
+        unmatched_e = stats.get("unresolved", 0)
+        # Порог «частичного» восстановления — > 50% unmatched.
+        is_partial = (total_e > 0 and unmatched_e > 0.5 * total_e)
+
+        if is_partial:
+            human_lines.append(u"Игра обновилась, и часть старых диалогов не совпала с новой версией.")
+            human_lines.append(u"Сохранение удалось привязать к ближайшему подходящему месту.")
+            human_lines.append(u"")
+            human_lines.append(u"Что это значит:")
+            human_lines.append(u"  Вы продолжите с места, которое немного раньше того, где остановились.")
+            human_lines.append(u"  Последние несколько диалогов или выборов, возможно, придётся пройти заново.")
+        else:
+            human_lines.append(u"Игра обновилась, но сохранение удалось привязать к нужному месту.")
+            human_lines.append(u"Вы продолжите почти оттуда, где остановились.")
+        human_lines.append(u"")
+        human_lines.append(u"Что делать:")
+        human_lines.append(u"  • Проверьте, что вы в правильной сцене и всё выглядит как надо.")
+        human_lines.append(u"  • Сохранитесь в НОВЫЙ слот (не поверх старого), чтобы можно было откатиться.")
+        human_lines.append(u"  • Если что-то странно — вернитесь в главное меню и загрузите старое сохранение.")
+        if slot:
+            human_lines.append(u"")
+            human_lines.append(u"Слот: {0}".format(_save_fixer_to_text(slot)))
+        details = u"\n".join(human_lines)
 
         summary = u""
         try:
-            summary = u"Ren'Py {0}. Восстановлено точек: {1}. Удалено битых возвратов: {2}. Сохранено непрозрачных: {3}. Откат хвоста: {4}.".format(
+            summary = (
+                u"Ren'Py {0}. Восстановлено точек: {1}. Удалено битых возвратов: {2}. "
+                u"Сохранено непрозрачных: {3}. Откат хвоста: {4}."
+            ).format(
                 _save_fixer_get_engine_version(),
                 stats["remapped"],
                 stats["return_cleaned"],
                 stats["return_opaque_kept"],
                 stats["rolled_back"],
             )
+            if stats.get("primary_tier") and stats.get("primary_tier") != u"none":
+                summary += u" Уровень подбора: {0}.".format(stats["primary_tier"])
+            if stats.get("tl_resolved_count", 0) > 0:
+                summary += u" Из tl->оригинал: {0}.".format(stats["tl_resolved_count"])
             if renamed_mods:
                 summary += u" Переименовано модулей: {0}.".format(u", ".join(renamed_mods))
-            _sf_log_fn = getattr(renpy, "log", None)
-            if callable(_sf_log_fn):
-                _sf_log_fn(summary)
+            if stubbed_cls:
+                summary += (
+                    u" Заглушек классов: {0} ({1}). Не перезаписывайте исходный слот поверх заглушек."
+                ).format(len(stubbed_cls), u", ".join(stubbed_cls[:5]))
+            _save_fixer_log(summary)
         except Exception:
             pass
 
-        if summary:
-            details = u"{0}\n{1}".format(details, summary)
+        # Предупреждение в отчёт (для разработчика) — при cross-file ремапе, tl-fallback,
+        # заглушках классов или высоком unmatched (> 50%).
+        warning_parts = []
+        if stats.get("tiers", {}).get("tier2_crossfile", 0) > 0:
+            warning_parts.append(u"использован кросс-файловый ремап (tier2_crossfile)")
+        if stats.get("tiers", {}).get("tier5_tl_fallback", 0) > 0:
+            warning_parts.append(u"использован tl-fallback (tier5_tl_fallback)")
+        if stubbed_cls:
+            warning_parts.append(u"созданы заглушки классов ({0})".format(len(stubbed_cls)))
+        if is_partial:
+            warning_parts.append(u"восстановление частичное (unmatched > 50%)")
+        if warning_parts:
+            warn_text = (
+                u"Предупреждение: {0}. Рекомендуется проверить интерфейс и сцену, "
+                u"прежде чем перезаписывать исходный слот."
+            ).format(u"; ".join(warning_parts))
+            if summary:
+                summary = summary + u" " + warn_text
+            else:
+                summary = warn_text
+            _save_fixer_log(warn_text)
 
+        report["outcome"] = u"RECOVERED"
+        report["reason"] = summary or u"Загрузка восстановлена."
+        _save_fixer_session_set("_save_fixer_last_report", _save_fixer_format_report_text(report))
+        return True, u"", details, (log, roots, report)
+
+    def _save_fixer_apply_recovery(prepared, details=u""):
+        if not prepared or len(prepared) != 3:
+            return False, u"Данные восстановления отсутствуют.", details
+        log, roots, report = prepared
         _sf_ctrl = _save_fixer_get_ctrl_exceptions()
         try:
             log.unfreeze(roots, label="_after_load")
         except _sf_ctrl:
             raise
         except Exception as exc:
-            return False, u"Не удалось запустить игру после восстановления: {0}".format(_save_fixer_to_text(exc)), details
+            msg = u"Не удалось запустить игру после восстановления: {0}".format(_save_fixer_to_text(exc))
+            report["outcome"] = u"FAILED"
+            report["reason"] = msg
+            report["error"] = _save_fixer_to_text(exc)
+            report["traceback"] = _save_fixer_to_text(traceback.format_exc())
+            _save_fixer_session_set("_save_fixer_last_report", _save_fixer_format_report_text(report))
+            return False, msg, details
         return True, u"", details
 
     def _save_fixer_make_wrapper(orig_fn):
         def _save_fixer_load_wrapper(filename, *args, **kwargs):
             global _save_fixer_in_recovery
+            if not _save_fixer_in_recovery:
+                _save_fixer_session_set("_save_fixer_recovery_attempted", False)
+                _save_fixer_session_set("_save_fixer_last_trigger", u"load_failed_label")
+                _save_fixer_session_set("_save_fixer_last_exc_info", u"")
+                _save_fixer_session_set("_save_fixer_last_report", u"")
+                _save_fixer_session_set(
+                    "_save_fixer_confirmed_slot",
+                    _save_fixer_to_text(filename) if filename is not None else u"",
+                )
             _sf_ctrl = _save_fixer_get_ctrl_exceptions()
             try:
                 persistent._save_fixer_last_slot = _save_fixer_to_text(filename) if filename is not None else u""
@@ -928,6 +2237,11 @@ init python:
                 raise
             except Exception as exc:
                 if not _save_fixer_in_recovery and _save_fixer_is_recoverable_load_error(exc):
+                    _save_fixer_session_set(
+                        "_save_fixer_last_trigger",
+                        u"exception: {0}".format(_save_fixer_to_text(type(exc).__name__)),
+                    )
+                    _save_fixer_session_set("_save_fixer_last_exc_info", _save_fixer_to_text(traceback.format_exc()))
                     _save_fixer_in_recovery = True
                     try:
                         call_new = getattr(renpy, "call_in_new_context", None)
