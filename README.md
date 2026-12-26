@@ -44,7 +44,7 @@
 
 ## Совместимость
 
-Проверено в живых играх:
+Проверено играх:
 - **Ren'Py 7.7.3** (Python 2.7.18) — `RECOVERED` (123/129, `tier5_tl_fallback`)
 - **Ren'Py 8.3.2** (Python 3.9.10) — `RECOVERED` (63/63, `tier1_exact`)
 - **Ren'Py 8.3.4** (Python 3.9.10) — `RECOVERED` (10/94, `tier5_tl_fallback`, частичное)
@@ -84,5 +84,5 @@
 - **Removed dead `_save_fixer_context_score`**.
 - **Trailing `\n`** — present.
 
-**Tested in live games:** Ren'Py 7.7.3 (Python 2.7), 8.3.2, 8.3.4, 8.5.3.
+**Tested in games:** Ren'Py 7.7.3 (Python 2.7), 8.3.2, 8.3.4, 8.5.3.
 **Static AST check only:** Ren'Py 6.99.
