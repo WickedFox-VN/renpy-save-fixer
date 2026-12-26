@@ -2,7 +2,7 @@
 
 Все значимые изменения в проекте `renpy-save-fixer`.
 
-## [1.2] — 2026-12-26 (internal 3.9)
+## [1.2] — 2026-12-26
 
 ### Added
 - **tl-fallback (tier5)** — восстановление переведённых игр (`tl/russian`, `tl/<lang>`), возврат `tl->оригинал`. Порядок: `tier1_exact` → `tier1_window` → `tier2_crossfile` → `tier3_fuzzy` → `tier5_tl_fallback` → `tier4_label`.
