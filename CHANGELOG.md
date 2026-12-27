@@ -2,6 +2,21 @@
 
 Все значимые изменения в проекте `renpy-save-fixer`.
 
+## [1.3] - 2026-12-27
+
+### Added
+- Missing audio protection: intercepts missing audio files (including `<from>`, `<loop>`, `<to>`, `<volume>`, and `<silence>` tags) with a silent WAV fallback and cleans up broken channels on `after_load`.
+- Missing image and video protection: chains `config.missing_image_callback`, `missing_show`, `missing_scene`, and `missing_hide`, and validates `Movie` sources (`_play`, `play`, `mask`) with immutable-safe scene list cleanup.
+- `[Missing Media]` diagnostic section in `save_fixer_report.txt` with deduplicated logging.
+
+### Changed
+- Media-missing errors no longer trigger the script-recovery modal.
+- Hardened all `config` reads and writes (including `missing_image_callback`) with safe fallbacks.
+- Removed unused `_save_fixer_format_report` helper.
+
+### Fixed
+- Path scrubbing and Python 2.7 / 3 compatibility fixes.
+
 ## [1.2] — 2026-12-26
 
 ### Added
