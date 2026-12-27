@@ -5,17 +5,23 @@
 ## [1.3] - 2026-12-27
 
 ### Added
-- Missing audio protection: intercepts missing audio files (including `<from>`, `<loop>`, `<to>`, `<volume>`, and `<silence>` tags) with a silent WAV fallback and cleans up broken channels on `after_load`.
-- Missing image and video protection: chains `config.missing_image_callback`, `missing_show`, `missing_scene`, and `missing_hide`, and validates `Movie` sources (`_play`, `play`, `mask`) with immutable-safe scene list cleanup.
-- `[Missing Media]` diagnostic section in `save_fixer_report.txt` with deduplicated logging.
+- **Защита от пропавшего аудио** — перехватывает отсутствующие аудиофайлы (включая теги `<from>`, `<loop>`, `<to>`, `<volume>`, `<silence>`) с тихим WAV-фолбэком и чистит битые каналы в `after_load`.
+- **Защита от пропавших картинок и видео** — цепочкой оборачивает `config.missing_image_callback`, `missing_show`, `missing_scene` и `missing_hide`, проверяет источники `Movie` (`_play`, `play`, `mask`) и безопасно чистит списки сцен.
+- **Раздел `[Missing Media]`** — отдельная секция в `save_fixer_report.txt` без дублирующихся записей.
 
 ### Changed
-- Media-missing errors no longer trigger the script-recovery modal.
-- Hardened all `config` reads and writes (including `missing_image_callback`) with safe fallbacks.
-- Removed unused `_save_fixer_format_report` helper.
+- **Разделение ошибок** — ошибки отсутствующих медиафайлов больше не открывают окно восстановления скрипта.
+- **Безопасная работа с `config`** — чтение и запись настроек (включая `missing_image_callback`) защищены фолбэками.
+- **Очистка кода** — удалена неиспользуемая функция `_save_fixer_format_report`.
 
 ### Fixed
-- Path scrubbing and Python 2.7 / 3 compatibility fixes.
+- **Коллбэк отсутствующих картинок** — `config.missing_image_callback` теперь возвращает прозрачный 1x1 PNG через `im.Data` вместо `Null()`, что убирает падение `AttributeError: 'Null' object has no attribute 'load'` в `im.Image.load()` и GUI-стилях.
+- **Совместимость и пути** — исправления очистки путей и совместимости с Python 2.7 / 3.
+
+### English
+- **Added:** missing audio protection (`<from>`, `<loop>`, `<to>`, `<volume>`, `<silence>`) with a silent WAV fallback and `after_load` channel cleanup; missing image/video protection (`config.missing_image_callback`, `missing_show`, `missing_scene`, `missing_hide`, `Movie` `_play`/`play`/`mask` checks); deduplicated `[Missing Media]` section in `save_fixer_report.txt`.
+- **Changed:** media-missing errors no longer trigger the script-recovery modal; hardened all `config` reads/writes with safe fallbacks; removed unused `_save_fixer_format_report`.
+- **Fixed:** `config.missing_image_callback` now returns a 1x1 transparent `im.Data` PNG instead of `Null()`, preventing `AttributeError: 'Null' object has no attribute 'load'` in `im.Image.load()` and GUI styles (works as both `Displayable` and `ImageBase`); path scrubbing and Python 2.7 / 3 compatibility fixes.
 
 ## [1.2] — 2026-12-26
 
