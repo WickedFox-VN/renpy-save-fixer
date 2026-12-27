@@ -230,7 +230,7 @@ init python:
     _SAVE_FIXER_IO_ERRORS = _save_fixer_init_errors()
     del _save_fixer_init_errors
 
-    _SAVE_FIXER_VERSION = u"3.9"
+    _SAVE_FIXER_VERSION = u"4.1"
     config.load_failed_label = "_save_fixer_load_failed"
     _save_fixer_in_recovery = False
     _save_fixer_fallback_state = {}
@@ -288,9 +288,6 @@ init python:
         ("pygame_sdl2", "renpy.pygame"),
     )
 
-    # Точечный denylist против явно опасных вызовов при десериализации pickle.
-    # Внимание: это defence-in-depth, НЕ полноценная песочница (sandbox).
-    # Легитимные объекты Ren'Py (renpy.*, store.*, collections, copyreg и др.) разрешены.
     _SAVE_FIXER_DANGEROUS_MODULES = frozenset([
         "commands",
         "pty",
@@ -404,6 +401,15 @@ init python:
         except UnicodeEncodeError:
             return "Stub"
 
+    def _save_fixer_safe_cfg_get(cfg, attr, default=None):
+        """Безопасное чтение атрибута config/cfg (ловит Exception от кастомного __getattr__)."""
+        if cfg is None:
+            return default
+        try:
+            return getattr(cfg, attr)
+        except Exception:
+            return default
+
     def _save_fixer_get_engine_version():
         """Безопасно получает строковую версию Ren'Py (не repr функции)."""
         ver_only = getattr(renpy, "version_only", None)
@@ -426,13 +432,6 @@ init python:
         elif isinstance(ver_attr, bytes) and ver_attr:
             return _save_fixer_to_text(ver_attr)
         return u"unknown"
-
-    def _save_fixer_format_report(label_name, value):
-        return u"Ren'Py: {0}\n{1}: {2}".format(
-            _save_fixer_get_engine_version(),
-            _save_fixer_to_text(label_name),
-            _save_fixer_to_text(value),
-        )
 
     def _save_fixer_build_player_intro(slot):
         """Понятное сообщение для игрока в окне до восстановления.
@@ -458,12 +457,13 @@ init python:
         s = _save_fixer_to_text(text)
         cfg = getattr(renpy, "config", None)
         for attr, tag in (("basedir", u"<BASEDIR>"), ("savedir", u"<SAVEDIR>")):
-            val = getattr(cfg, attr, None) if cfg is not None else None
+            val = _save_fixer_safe_cfg_get(cfg, attr, None)
             if val:
                 vp = _save_fixer_to_text(val)
                 s = s.replace(vp, tag)
                 s = s.replace(vp.replace(u"\\", u"/"), tag)
         s = re.sub(u"[A-Za-z]:[\\\\/]Users[\\\\/][^\\\\/\\r\\n\"']+", u"<USER_DIR>", s)
+        s = re.sub(u"[A-Za-z]:[\\\\/]Documents and Settings[\\\\/][^\\\\/\\r\\n\"']+", u"<USER_DIR>", s)
         s = re.sub(u"/home/[^/\\r\\n\"']+", u"<USER_DIR>", s)
         s = re.sub(u"/Users/[^/\\r\\n\"']+", u"<USER_DIR>", s)
         return s
@@ -528,8 +528,6 @@ init python:
             for item in remapped:
                 lines.append(u"  - {0}".format(_save_fixer_scrub_paths(item)))
 
-        # Read-only диагностика ключей roots, которых нет в текущем renpy.store.
-        # Только для отчёта; ничего в roots не изменяется.
         lines.append(u"")
         lines.append(u"[Roots Unknown Keys]")
         unknown_count = data.get("roots_unknown_count", 0)
@@ -559,6 +557,21 @@ init python:
         lines.append(u"renamed_modules: {0}".format(u", ".join(renamed) if renamed else u"none"))
         stubs = data.get("stubbed_classes", [])
         lines.append(u"stubbed_classes ({0}): {1}".format(len(stubs), u", ".join(stubs) if stubs else u"none"))
+        missing_media = data.get("missing_media", [])
+        lines.append(u"")
+        lines.append(u"[Missing Media]")
+        lines.append(u"missing_media_count: {0}".format(len(missing_media)))
+        for item in missing_media:
+            if isinstance(item, dict):
+                kind = _save_fixer_to_text(item.get("kind", u"media"))
+                mpath = _save_fixer_scrub_paths(item.get("path", u""))
+                mdet = _save_fixer_scrub_paths(item.get("detail", u""))
+                if mdet:
+                    lines.append(u"  - [{0}] {1} ({2})".format(kind, mpath, mdet))
+                else:
+                    lines.append(u"  - [{0}] {1}".format(kind, mpath))
+            else:
+                lines.append(u"  - {0}".format(_save_fixer_scrub_paths(item)))
         lines.append(u"Final Outcome: {0}".format(_save_fixer_to_text(data.get("outcome", u"FAILED"))))
         lines.append(u"Reason: {0}".format(_save_fixer_scrub_paths(data.get("reason", u""))))
         lines.append(u"")
@@ -572,8 +585,8 @@ init python:
             return False, u"отчёт пуст"
         cfg = getattr(renpy, "config", None)
         attempts = []
-        basedir = getattr(cfg, "basedir", None) if cfg is not None else None
-        savedir = getattr(cfg, "savedir", None) if cfg is not None else None
+        basedir = _save_fixer_safe_cfg_get(cfg, "basedir", None)
+        savedir = _save_fixer_safe_cfg_get(cfg, "savedir", None)
         if basedir:
             attempts.append((os.path.join(basedir, "save_fixer_report.txt"), u"save_fixer_report.txt (в папке игры)"))
         if savedir:
@@ -604,9 +617,9 @@ init python:
         return {
             "timestamp": ts,
             "renpy_version": _save_fixer_get_engine_version(),
-            "game_name": _save_fixer_to_text(getattr(cfg, "name", u"unknown")) if cfg is not None else u"unknown",
-            "game_version": _save_fixer_to_text(getattr(cfg, "version", u"unknown")) if cfg is not None else u"unknown",
-            "developer": bool(getattr(cfg, "developer", False)) if cfg is not None else False,
+            "game_name": _save_fixer_to_text(_save_fixer_safe_cfg_get(cfg, "name", u"unknown")),
+            "game_version": _save_fixer_to_text(_save_fixer_safe_cfg_get(cfg, "version", u"unknown")),
+            "developer": bool(_save_fixer_safe_cfg_get(cfg, "developer", False)),
             "python_version": _save_fixer_to_text(sys.version.split()[0]),
             "slot": _save_fixer_to_text(slot or u"unknown"),
             "has_signatures": False,
@@ -644,6 +657,7 @@ init python:
             "preserved_opaque": 0,
             "renamed_modules": [],
             "stubbed_classes": [],
+            "missing_media": [],
             "outcome": u"FAILED",
             "reason": u"",
         }
@@ -751,12 +765,20 @@ init python:
         return obj is not None and hasattr(obj, "get") and hasattr(obj, "__contains__")
 
     def _save_fixer_is_namemap(obj):
-        return obj is not None and hasattr(obj, "__contains__") and (hasattr(obj, "items") or hasattr(obj, "iteritems"))
+        return obj is not None and hasattr(obj, "__contains__") and (hasattr(obj, "items") or hasattr(obj, "iteritems") or hasattr(obj, "__iter__"))
 
     def _save_fixer_iter_items(mapping):
         if hasattr(mapping, "iteritems"):
             return mapping.iteritems()
-        return mapping.items()
+        if hasattr(mapping, "items"):
+            return mapping.items()
+        def _gen():
+            for k in mapping:
+                try:
+                    yield k, mapping[k]
+                except Exception:
+                    continue
+        return _gen()
 
     def _save_fixer_is_seq(obj):
         if obj is None or isinstance(obj, _SAVE_FIXER_STR_TYPES) or isinstance(obj, bytes):
@@ -868,9 +890,6 @@ init python:
         Возвращаемый атрибут — callable-объект с __bool__/__nonzero__ == False:
           - obj.removed_method()  -> None (не падает TypeError);
           - if obj.removed_flag:  -> False (не включает лишний HUD/иконки/шкалы).
-        Имя класса — str (в Py2.7 это bytes, в Py3 — unicode): обычный строковый
-        литерал без b-префикса, поэтому конкатенация с _save_fixer_safe_ascii_name
-        (тоже str) работает в обеих версиях Python.
         """
         key = (_save_fixer_to_text(module), _save_fixer_to_text(name))
         if key in stub_cache:
@@ -898,8 +917,6 @@ init python:
             else:
                 self._sf_stub_state = state
 
-        # Локальный класс-«ложный callable»: callable(obj) == True, но bool(obj) == False.
-        # В store не попадает: объявлен внутри функции.
         class _SaveFixerStubCallable(object):
             __slots__ = ("_sf_stub_attr", "_sf_stub_owner")
 
@@ -983,6 +1000,16 @@ init python:
 
                 try:
                     return base_unpickler.find_class(self, target_mod, name)
+                except TypeError:
+                    try:
+                        return base_unpickler.find_class(target_mod, name)
+                    except (ImportError, AttributeError):
+                        if not allow_stubs:
+                            raise
+                        stub_label = u"{0}.{1}".format(_save_fixer_to_text(module), _save_fixer_to_text(name))
+                        if stub_label not in stubbed_hits:
+                            stubbed_hits.append(stub_label)
+                        return _save_fixer_make_missing_stub(stub_cache, target_mod, name)
                 except (ImportError, AttributeError):
                     if not allow_stubs:
                         raise
@@ -1085,7 +1112,6 @@ init python:
     def _save_fixer_build_index(namemap):
         say_type = getattr(getattr(renpy, "ast", None), "Say", None)
         index = {
-            # Оригинальные индексы (только не-tl узлы)
             "by_exact": {},
             "by_punct": {},
             "by_norm": {},
@@ -1094,7 +1120,6 @@ init python:
             "by_global_exact": {},
             "by_global_punct": {},
             "by_global_norm": {},
-            # Резервные tl-индексы (только tl-узлы)
             "by_tl_base_punct": {},
             "by_tl_base_norm": {},
             "by_tl_global_exact": {},
@@ -1178,7 +1203,7 @@ init python:
                 if len(nwhat) >= 8:
                     index["by_global_norm"].setdefault((who, nwhat), []).append(entry)
 
-            say_filter = getattr(getattr(renpy, "config", None), "say_menu_text_filter", None)
+            say_filter = _save_fixer_safe_cfg_get(getattr(renpy, "config", None), "say_menu_text_filter", None)
             if callable(say_filter):
                 try:
                     fwhat = _save_fixer_to_text(say_filter(what))
@@ -1350,7 +1375,6 @@ init python:
         if not safe_cands:
             return None
 
-        # Контекстная проверка (если требуется).
         if require_context:
             ctx_prev = prev_ctx or []
             ctx_next = next_ctx or []
@@ -1360,15 +1384,12 @@ init python:
         if len(safe_cands) == 1:
             return safe_cands[0]["name"]
 
-        # Группируем по identifier (если он есть). Одинаковый НЕПУСТОЙ identifier = один и тот же оригинал.
         idents = set()
         for e in safe_cands:
             ident = e.get("identifier") or u""
             if ident:
                 idents.add(ident)
         if len(idents) == 1 and all(e.get("identifier") for e in safe_cands):
-            # Один и тот же оригинальный узел в разных языках — не ничья.
-            # Выбираем одного: приоритет — текущий язык, иначе первого.
             pref_lang = _save_fixer_get_preferred_language()
             if pref_lang:
                 for e in safe_cands:
@@ -1376,7 +1397,6 @@ init python:
                         return e["name"]
             return safe_cands[0]["name"]
 
-        # Разные identifier (или identifier отсутствует у части) — возможна неоднозначность.
         pref_lang = _save_fixer_get_preferred_language()
         if not pref_lang:
             return None
@@ -1522,9 +1542,6 @@ init python:
                 ret_key = _save_fixer_node_key(ret_id)
                 if ret_key is not None and _save_fixer_safe_in(ret_key, resolved_map):
                     target = resolved_map[ret_key]
-                    # Защита: critical в resolved_map не попадает (мы явно исключаем
-                    # critical при заполнении). Оставляем проверку на будущее, если
-                    # логика resolved_map изменится.
                     if not _save_fixer_is_critical_label(target):
                         keep = True
                         keep_item = target
@@ -1596,7 +1613,6 @@ init python:
                 if s.startswith(u"store."):
                     name = s[len(u"store."):]
                 else:
-                    # Не store.* — пропускаем (другие сторы, служебные ключи и т.п.).
                     continue
             elif isinstance(k, tuple) and len(k) == 2 and isinstance(k[0], _SAVE_FIXER_STR_TYPES):
                 if _save_fixer_to_text(k[0]) == u"store":
@@ -1608,7 +1624,6 @@ init python:
             if not name:
                 continue
             if u"." in name:
-                # Подстор (store.sub.foo) — аккуратно пропускаем, чтобы не гадать.
                 continue
             try:
                 exists = hasattr(renpy.store, name)
@@ -1688,9 +1703,6 @@ init python:
         if len(entries) > 0:
             stats["stacks_before"] = _save_fixer_stack_lengths(getattr(entries[-1], "context", None))
 
-        # === Проход 1: ремап ctx.current по всем записям, наполняем resolved_map ===
-        # clean_call_stacks здесь НЕ вызывается — иначе кадр возврата, ссылающийся
-        # на узел, который будет восстановлен на более поздней записи, удалится раньше времени.
         for i, rb in enumerate(entries):
             ctx = getattr(rb, "context", None)
             if ctx is None:
@@ -1730,7 +1742,6 @@ init python:
             new_node = None
             matched_tier = None
 
-            # Tier 1: точное совпадение в том же файле
             if fpath and what is not None:
                 cands = index["by_exact"].get((fpath, who, what))
                 if cands:
@@ -1745,13 +1756,11 @@ init python:
                     if new_node is not None:
                         matched_tier = "tier1_exact"
 
-            # Tier 1b: окно соседних реплик — отдельный счётчик tier1_window
             if new_node is None and seq_file and prev_ctx:
                 new_node = _save_fixer_window_match(seq_file, prev_ctx, next_ctx)
                 if new_node is not None:
                     matched_tier = "tier1_window"
 
-            # Tier 2: кросс-файловое точное совпадение
             if new_node is None and base and pwhat:
                 cands = index["by_base_punct"].get((base, who, pwhat))
                 if cands:
@@ -1773,7 +1782,6 @@ init python:
                     if new_node is not None:
                         matched_tier = "tier2_crossfile"
 
-            # Tier 3: нормализованное/нечёткое совпадение (всегда с контекстом)
             if new_node is None and fpath and nwhat and len(nwhat) >= 8:
                 cands = index["by_norm"].get((fpath, who, nwhat))
                 if cands:
@@ -1795,9 +1803,6 @@ init python:
                     if new_node is not None:
                         matched_tier = "tier3_fuzzy"
 
-            # Tier 5 (tl-fallback): после tier3, до tier4.
-            # Порядок: by_tl_base_punct -> by_tl_base_norm -> by_tl_global_exact
-            #          -> by_tl_global_punct -> by_tl_global_norm (с require_context=True).
             if new_node is None and base and pwhat:
                 cands = index["by_tl_base_punct"].get((base, who, pwhat))
                 if cands:
@@ -1829,7 +1834,6 @@ init python:
                     if new_node is not None:
                         matched_tier = "tier5_tl_fallback"
 
-            # Tier 4: только для последней записи, если диалог не нашёлся
             if new_node is None and i == len(entries) - 1:
                 new_node = _save_fixer_tier4_label_fallback(cur_key, ctx, index, namemap)
                 if new_node is not None:
@@ -1862,7 +1866,6 @@ init python:
                     missing_seen.add(cur_txt)
                     stats["missing_samples"].append(cur_txt)
 
-        # === Проход 2: чистка стеков, когда resolved_map уже полностью заполнен ===
         for rb in entries:
             ctx = getattr(rb, "context", None)
             if ctx is None:
@@ -1871,7 +1874,6 @@ init python:
             stats["return_cleaned"] += cleaned_n
             stats["return_opaque_kept"] += opaque_n
 
-        # === Проход 3: откат хвоста к последней валидной некритической точке ===
         if len(entries) > 0:
             last_ctx = getattr(entries[-1], "context", None)
             last_cur = getattr(last_ctx, "current", None) if last_ctx is not None else None
@@ -1905,7 +1907,6 @@ init python:
                     if hasattr(log, "current") and len(entries) > 0:
                         log.current = entries[-1]
 
-        # Сброс identifier_cache — всегда после ремапа
         if hasattr(log, "identifier_cache"):
             try:
                 log.identifier_cache = None
@@ -1924,19 +1925,71 @@ init python:
             stats["stacks_after"] = _save_fixer_stack_lengths(getattr(entries[-1], "context", None))
         return stats
 
+    _SAVE_FIXER_MEDIA_EXTS = (
+        u".mp3", u".ogg", u".opus", u".wav", u".flac", u".m4a", u".aac", u".wma",
+        u".png", u".jpg", u".jpeg", u".webp", u".gif", u".bmp", u".tga", u".avif",
+        u".webm", u".ogv", u".mp4", u".mkv", u".avi", u".mov", u".mpg", u".mpeg",
+    )
+    _SAVE_FIXER_MEDIA_EXT_RE = re.compile(
+        u"(?:" + u"|".join(re.escape(e) for e in _SAVE_FIXER_MEDIA_EXTS) + u")(?=$|[\\s'\")\\]:;,!?])"
+    )
+    _SAVE_FIXER_MEDIA_DIR_PREFIXES = (
+        u"audio/", u"music/", u"sound/", u"sfx/", u"voice/",
+        u"images/", u"image/", u"bg/", u"sprites/", u"cg/", u"gui/",
+        u"video/", u"videos/", u"movies/", u"movie/",
+    )
+
+    def _save_fixer_is_media_missing_error(msg):
+        """Возвращает True, если сообщение об ошибке относится к отсутствующему медиафайлу."""
+        s = _save_fixer_to_text(msg).lower().replace(u"\\", u"/")
+        if _SAVE_FIXER_MEDIA_EXT_RE.search(s):
+            return True
+        for prefix in _SAVE_FIXER_MEDIA_DIR_PREFIXES:
+            if (u"/" + prefix) in s or s.startswith(prefix) or (u"'" + prefix) in s or (u"\"" + prefix) in s or (u" " + prefix) in s:
+                return True
+        return False
+
     def _save_fixer_is_recoverable_load_error(exc):
         """Определяет, относится ли исключение к классу «сломано сохранение / откат некуда»."""
         script_err = getattr(getattr(renpy, "script", None), "ScriptError", None)
         if script_err is not None and isinstance(exc, script_err):
             return True
+        try:
+            if isinstance(exc, pickle.UnpicklingError):
+                return True
+        except Exception:
+            pass
         msg = _save_fixer_to_text(exc).lower()
         if u"could not find label" in msg:
+            return True
+        if u"unknown label" in msg:
+            return True
+        if u"label" in msg and u"is not defined" in msg:
             return True
         if u"couldn't find a place to stop rolling back" in msg:
             return True
         if u"cannot find a place to stop rolling back" in msg:
             return True
         if u"could not find a place to stop rolling back" in msg:
+            return True
+        for file_phrase in (
+            u"couldn't find file",
+            u"could not find file",
+            u"cannot find file",
+            u"file not found",
+            u"no such file",
+        ):
+            if file_phrase in msg:
+                if _save_fixer_is_media_missing_error(msg):
+                    return False
+                return True
+        if u"not a valid save" in msg:
+            return True
+        if u"cannot load save" in msg:
+            return True
+        if u"could not load save" in msg:
+            return True
+        if u"error loading save" in msg:
             return True
         return False
 
@@ -2066,7 +2119,6 @@ init python:
         report["renamed_modules"] = list(renamed_mods)
         report["stubbed_classes"] = list(stubbed_cls)
         report["roots_count"] = len(roots) if _save_fixer_is_mapping(roots) else 0
-        # Read-only диагностика: ключи roots, которых нет в текущем renpy.store.
         try:
             unknown_count, unknown_samples = _save_fixer_collect_unknown_root_keys(roots, max_samples=30)
         except Exception:
@@ -2101,7 +2153,6 @@ init python:
         report["removed_bad_returns"] = stats.get("return_cleaned", 0)
         report["preserved_opaque"] = stats.get("return_opaque_kept", 0)
 
-        # Человекочитаемая сводка для details экрана. Без технических терминов.
         human_lines = []
         if not _save_fixer_has_loadable_point(log, namemap):
             human_lines.append(u"Состояние игры не удалось привязать к текущей версии.")
@@ -2119,7 +2170,6 @@ init python:
         remapped_e = stats.get("remapped", 0)
         total_e = report.get("total_entries", 0)
         unmatched_e = stats.get("unresolved", 0)
-        # Порог «частичного» восстановления — > 50% unmatched.
         is_partial = (total_e > 0 and unmatched_e > 0.5 * total_e)
 
         if is_partial:
@@ -2168,8 +2218,6 @@ init python:
         except Exception:
             pass
 
-        # Предупреждение в отчёт (для разработчика) — при cross-file ремапе, tl-fallback,
-        # заглушках классов или высоком unmatched (> 50%).
         warning_parts = []
         if stats.get("tiers", {}).get("tier2_crossfile", 0) > 0:
             warning_parts.append(u"использован кросс-файловый ремап (tier2_crossfile)")
@@ -2190,6 +2238,7 @@ init python:
                 summary = warn_text
             _save_fixer_log(warn_text)
 
+        report["missing_media"] = _save_fixer_get_missing_media()
         report["outcome"] = u"RECOVERED"
         report["reason"] = summary or u"Загрузка восстановлена."
         _save_fixer_session_set("_save_fixer_last_report", _save_fixer_format_report_text(report))
@@ -2222,6 +2271,7 @@ init python:
                 _save_fixer_session_set("_save_fixer_last_trigger", u"load_failed_label")
                 _save_fixer_session_set("_save_fixer_last_exc_info", u"")
                 _save_fixer_session_set("_save_fixer_last_report", u"")
+                _save_fixer_session_set("_save_fixer_media_notified", False)
                 _save_fixer_session_set(
                     "_save_fixer_confirmed_slot",
                     _save_fixer_to_text(filename) if filename is not None else u"",
@@ -2273,5 +2323,457 @@ init python:
         elif callable(orig_ls_load) and not getattr(orig_ls_load, "_save_fixer_wrapped", False):
             renpy.loadsave.load = _save_fixer_make_wrapper(orig_ls_load)
 
+
+    # =========================================================================
+    # Защита от потерянных медиафайлов (аудио / картинки / видео Movie) — v4.1
+    # =========================================================================
+
+    _SAVE_FIXER_AUDIO_TAG_RE = re.compile(u"^(?:\\s*<[^>]*>\\s*)+")
+    _SAVE_FIXER_SILENT_WAV = (
+        b"RIFF\x24\x00\x00\x00WAVEfmt "
+        b"\x10\x00\x00\x00\x01\x00\x01\x00"
+        b"\x40\x1f\x00\x00\x80\x3e\x00\x00"
+        b"\x02\x00\x10\x00data\x00\x00\x00\x00"
+    )
+    _SAVE_FIXER_MAX_MISSING_MEDIA = 50
+
+    def _save_fixer_record_missing_media(kind, path, detail=u""):
+        """Дедуплицирует и записывает пропавший медиафайл в сессию и лог."""
+        kind_s = _save_fixer_to_text(kind or u"media")
+        path_s = _save_fixer_to_text(path or u"")
+        detail_s = _save_fixer_to_text(detail or u"")
+        if not path_s:
+            return False
+        seen = _save_fixer_session_get("_save_fixer_missing_media_seen", None)
+        if not isinstance(seen, dict):
+            seen = {}
+            _save_fixer_session_set("_save_fixer_missing_media_seen", seen)
+        key = (kind_s, path_s)
+        if key in seen:
+            return False
+        seen[key] = True
+
+        items = _save_fixer_session_get("_save_fixer_missing_media", None)
+        if not isinstance(items, list):
+            items = []
+            _save_fixer_session_set("_save_fixer_missing_media", items)
+        if len(items) < _SAVE_FIXER_MAX_MISSING_MEDIA:
+            items.append({
+                "kind": kind_s,
+                "path": path_s,
+                "detail": detail_s,
+            })
+
+        msg = u"save_fixer: missing {0}: {1}".format(kind_s, _save_fixer_scrub_paths(path_s))
+        if detail_s:
+            msg += u" ({0})".format(_save_fixer_scrub_paths(detail_s))
+        _save_fixer_log(msg)
+        return True
+
+    def _save_fixer_get_missing_media():
+        items = _save_fixer_session_get("_save_fixer_missing_media", None)
+        if not isinstance(items, list):
+            return []
+        return list(items)
+
+    def _save_fixer_parse_audio_filename(spec):
+        """Отрезает ведущие аудио-теги Ren'Py (<from 1.0>, <loop 2.0>, <to 5.0>, <volume 0.5> и т.п.).
+        Для не-строковых объектов (например AudioData) возвращает None.
+        Для чистого <silence ...> возвращает пустую строку u"".
+        """
+        if spec is None:
+            return u""
+        if not isinstance(spec, _SAVE_FIXER_STR_TYPES) and not isinstance(spec, bytes):
+            return None
+        s = _save_fixer_to_text(spec)
+        s = _SAVE_FIXER_AUDIO_TAG_RE.sub(u"", s).strip()
+        return s
+
+    def _save_fixer_check_loadable(path, directory=None):
+        """Безопасная проверка renpy.loadable(path, directory=...) с fallback."""
+        if not path:
+            return True
+        loadable_fn = getattr(renpy, "loadable", None)
+        if not callable(loadable_fn):
+            return True
+        if directory:
+            try:
+                if loadable_fn(path, directory=directory):
+                    return True
+            except TypeError:
+                pass
+            except Exception:
+                return True
+        try:
+            return bool(loadable_fn(path))
+        except Exception:
+            return True
+
+    def _save_fixer_is_audio_loadable(spec):
+        """Возвращает (is_ok, clean_filename)."""
+        clean_fn = _save_fixer_parse_audio_filename(spec)
+        if clean_fn is None:
+            return True, u""
+        if not clean_fn:
+            return True, u""
+        if spec is not None:
+            raw = _save_fixer_to_text(spec).strip()
+            if raw.lower().startswith(u"<silence"):
+                return True, u""
+        return _save_fixer_check_loadable(clean_fn, directory="audio"), clean_fn
+
+    def _save_fixer_is_missing_file_error(exc):
+        msg = _save_fixer_to_text(exc).lower()
+        for needle in (
+            u"couldn't find file",
+            u"could not find file",
+            u"cannot find file",
+            u"no such file",
+            u"file not found",
+        ):
+            if needle in msg:
+                return True
+        return False
+
+    def _save_fixer_sanitize_audio_channels():
+        """Проверяет все аудиоканалы (music, sound, voice и пользовательские).
+        Останавливает или фильтрует только отсутствующие файлы, не задевая рабочие.
+        """
+        found = 0
+        audio_pkg = getattr(renpy, "audio", None)
+        audio_mod = getattr(audio_pkg, "audio", None) if audio_pkg is not None else None
+        channels = getattr(audio_mod, "channels", None) if audio_mod is not None else None
+        if not _save_fixer_is_mapping(channels):
+            return 0
+
+        music_mod = getattr(renpy, "music", None)
+        stop_fn = getattr(music_mod, "stop", None) if music_mod is not None else None
+
+        for ch_name, ch_obj in _save_fixer_iter_items(channels):
+            if ch_obj is None:
+                continue
+
+            queue = getattr(ch_obj, "queue", None)
+            if isinstance(queue, list) and len(queue) > 0:
+                new_queue = []
+                changed_q = False
+                for item in queue:
+                    fn = getattr(item, "filename", None)
+                    ok, clean_fn = _save_fixer_is_audio_loadable(fn)
+                    if ok:
+                        new_queue.append(item)
+                    else:
+                        changed_q = True
+                        if _save_fixer_record_missing_media(u"audio", clean_fn, u"channel={0} queue".format(_save_fixer_to_text(ch_name))):
+                            found += 1
+                if changed_q:
+                    try:
+                        del queue[:]
+                        queue.extend(new_queue)
+                    except Exception:
+                        try:
+                            ch_obj.queue = new_queue
+                        except Exception:
+                            pass
+
+            playing = getattr(ch_obj, "playing", None)
+            if playing is not None:
+                fn = getattr(playing, "filename", None)
+                ok, clean_fn = _save_fixer_is_audio_loadable(fn)
+                if not ok:
+                    if _save_fixer_record_missing_media(u"audio", clean_fn, u"channel={0} playing".format(_save_fixer_to_text(ch_name))):
+                        found += 1
+                    stopped = False
+                    if callable(stop_fn):
+                        try:
+                            stop_fn(channel=ch_name, fadeout=0.0)
+                            stopped = True
+                        except Exception:
+                            stopped = False
+                    if not stopped:
+                        ch_stop = getattr(ch_obj, "stop", None)
+                        if callable(ch_stop):
+                            try:
+                                ch_stop()
+                                stopped = True
+                            except Exception:
+                                pass
+                    if not stopped:
+                        try:
+                            ch_obj.playing = None
+                        except Exception:
+                            pass
+        return found
+
+    def _save_fixer_make_audio_load_wrapper(orig_fn):
+        def _save_fixer_audio_load_wrapper(fn, *args, **kwargs):
+            try:
+                return orig_fn(fn, *args, **kwargs)
+            except (IOError, OSError) as exc:
+                ok_check, clean_fn = _save_fixer_is_audio_loadable(fn)
+                if _save_fixer_is_missing_file_error(exc) or (clean_fn and not ok_check):
+                    target = clean_fn or _save_fixer_to_text(fn)
+                    _save_fixer_record_missing_media(u"audio", target, _save_fixer_to_text(exc))
+                    return io.BytesIO(_SAVE_FIXER_SILENT_WAV)
+                raise
+        _save_fixer_audio_load_wrapper._save_fixer_wrapped = True
+        return _save_fixer_audio_load_wrapper
+
+    def _save_fixer_install_audio_wrapper():
+        audio_pkg = getattr(renpy, "audio", None)
+        audio_mod = getattr(audio_pkg, "audio", None) if audio_pkg is not None else None
+        if audio_mod is None:
+            return
+        orig_load = getattr(audio_mod, "load", None)
+        if callable(orig_load) and not getattr(orig_load, "_save_fixer_wrapped", False):
+            audio_mod.load = _save_fixer_make_audio_load_wrapper(orig_load)
+
+    def _save_fixer_make_missing_placeholder(label_text=u""):
+        """Возвращает безопасный placeholder-displayable.
+        В developer-режиме рисует полупрозрачную карточку с именем файла;
+        в обычной игре возвращает Null() / прозрачный Solid.
+        """
+        cfg = getattr(renpy, "config", None)
+        is_dev = bool(_save_fixer_safe_cfg_get(cfg, "developer", False))
+        disp_mod = getattr(renpy, "display", None)
+        layout_mod = getattr(disp_mod, "layout", None) if disp_mod is not None else None
+        null_cls = getattr(layout_mod, "Null", None) if layout_mod is not None else None
+        im_mod = getattr(disp_mod, "im", None) if disp_mod is not None else None
+        solid_cls = getattr(layout_mod, "Solid", None) if layout_mod is not None else None
+        if solid_cls is None:
+            solid_cls = getattr(im_mod, "Solid", None) if im_mod is not None else None
+        if solid_cls is None:
+            solid_cls = getattr(renpy, "store", None)
+            solid_cls = getattr(solid_cls, "Solid", None) if solid_cls is not None else None
+
+        if is_dev and label_text:
+            fixed_cls = getattr(layout_mod, "Fixed", None) if layout_mod is not None else None
+            text_mod = getattr(renpy, "text", None)
+            text_cls = getattr(text_mod, "text", None) if text_mod is not None else None
+            text_cls = getattr(text_cls, "Text", None) if text_cls is not None else None
+            if callable(fixed_cls) and callable(solid_cls) and callable(text_cls):
+                try:
+                    return fixed_cls(
+                        solid_cls("#11161ecc"),
+                        text_cls(u"Missing: " + _save_fixer_to_text(label_text), size=16, color="#FF7B72", substitute=False),
+                    )
+                except Exception:
+                    pass
+
+        if callable(null_cls):
+            try:
+                return null_cls()
+            except Exception:
+                pass
+        if callable(solid_cls):
+            try:
+                return solid_cls("#00000000")
+            except Exception:
+                pass
+        return None
+
+    def _save_fixer_install_image_callbacks():
+        cfg = getattr(renpy, "config", None)
+        if cfg is None:
+            return
+
+        try:
+            prev_cb = getattr(cfg, "missing_image_callback")
+        except Exception:
+            prev_cb = None
+            has_mic = False
+        else:
+            has_mic = True
+
+        if has_mic and not getattr(prev_cb, "_save_fixer_wrapped", False):
+            def _sf_missing_image_cb(name):
+                if callable(prev_cb):
+                    try:
+                        res = prev_cb(name)
+                        if res is not None:
+                            return res
+                    except Exception:
+                        pass
+                name_s = _save_fixer_to_text(name)
+                _save_fixer_record_missing_media(u"image", name_s, u"missing_image_callback")
+                return _save_fixer_make_missing_placeholder(name_s)
+            _sf_missing_image_cb._save_fixer_wrapped = True
+            try:
+                cfg.missing_image_callback = _sf_missing_image_cb
+            except Exception:
+                pass
+
+        for attr in ("missing_show", "missing_scene", "missing_hide"):
+            try:
+                prev_fn = getattr(cfg, attr)
+            except Exception:
+                continue
+            if getattr(prev_fn, "_save_fixer_wrapped", False):
+                continue
+
+            def _make_missing_stmt_cb(_attr, _prev):
+                def _sf_missing_stmt_cb(*args, **kwargs):
+                    if callable(_prev):
+                        try:
+                            res = _prev(*args, **kwargs)
+                            if res is not None:
+                                return res
+                        except Exception:
+                            pass
+                    raw_name = args[0] if args else u"unknown"
+                    _save_fixer_record_missing_media(u"image", _save_fixer_to_text(raw_name), _attr)
+                    return None
+                _sf_missing_stmt_cb._save_fixer_wrapped = True
+                return _sf_missing_stmt_cb
+
+            try:
+                setattr(cfg, attr, _make_missing_stmt_cb(attr, prev_fn))
+            except Exception:
+                pass
+
+    def _save_fixer_is_movie_displayable(d):
+        if d is None:
+            return False
+        disp_mod = getattr(renpy, "display", None)
+        video_mod = getattr(disp_mod, "video", None) if disp_mod is not None else None
+        movie_cls = getattr(video_mod, "Movie", None) if video_mod is not None else None
+        if movie_cls is not None and inspect.isclass(movie_cls):
+            try:
+                if isinstance(d, movie_cls):
+                    return True
+            except Exception:
+                pass
+        return type(d).__name__ == "Movie"
+
+    def _save_fixer_resolve_movie_fallback(d):
+        """Проверяет start_image / image у Movie и возвращает безопасный fallback displayable."""
+        for attr in ("start_image", "image"):
+            val = getattr(d, attr, None)
+            if val is None:
+                continue
+            if isinstance(val, _SAVE_FIXER_STR_TYPES):
+                if _save_fixer_check_loadable(val, directory="images"):
+                    return val
+            else:
+                return val
+        return _save_fixer_make_missing_placeholder(u"movie")
+
+    def _save_fixer_check_displayable(d):
+        """Возвращает (is_ok, replacement_displayable)."""
+        if d is None:
+            return True, d
+
+        if _save_fixer_is_movie_displayable(d):
+            missing_paths = []
+            for attr in ("_play", "play", "mask"):
+                val = getattr(d, attr, None)
+                if isinstance(val, _SAVE_FIXER_STR_TYPES) and val:
+                    if not _save_fixer_check_loadable(val):
+                        if val not in missing_paths:
+                            missing_paths.append(val)
+                elif isinstance(val, (list, tuple)):
+                    for item in val:
+                        if isinstance(item, _SAVE_FIXER_STR_TYPES) and item:
+                            if not _save_fixer_check_loadable(item):
+                                if item not in missing_paths:
+                                    missing_paths.append(item)
+            if missing_paths:
+                for mp in missing_paths:
+                    _save_fixer_record_missing_media(u"video", mp, u"Movie")
+                return False, _save_fixer_resolve_movie_fallback(d)
+            return True, d
+
+        fn = getattr(d, "filename", None)
+        if isinstance(fn, _SAVE_FIXER_STR_TYPES) and fn:
+            if not fn.startswith(u"#") and not fn.startswith(u"<"):
+                if not _save_fixer_check_loadable(fn, directory="images"):
+                    _save_fixer_record_missing_media(u"image", fn, type(d).__name__)
+                    return False, _save_fixer_make_missing_placeholder(fn)
+        return True, d
+
+    def _save_fixer_sanitize_scene_lists():
+        """Проверяет активные displayable в scene_lists на пропавшие Movie и картинки."""
+        found = 0
+        game_mod = getattr(renpy, "game", None)
+        ctx_fn = getattr(game_mod, "context", None) if game_mod is not None else None
+        if not callable(ctx_fn):
+            return 0
+        try:
+            ctx = ctx_fn()
+        except Exception:
+            return 0
+        sl = getattr(ctx, "scene_lists", None) if ctx is not None else None
+        layers = getattr(sl, "layers", None) if sl is not None else None
+        if not _save_fixer_is_mapping(layers):
+            return 0
+
+        for layer_name, entries in _save_fixer_iter_items(layers):
+            if not isinstance(entries, list):
+                continue
+            for idx, entry in enumerate(entries):
+                d = getattr(entry, "displayable", None)
+                if d is None:
+                    if isinstance(entry, (tuple, list)) and len(entry) >= 1:
+                        d = entry[0]
+                        if d is None:
+                            continue
+                        ok, replacement = _save_fixer_check_displayable(d)
+                        if not ok:
+                            found += 1
+                            try:
+                                if isinstance(entry, tuple):
+                                    new_entry = (replacement,) + entry[1:]
+                                    entries[idx] = new_entry
+                                else:
+                                    entry[0] = replacement
+                            except Exception:
+                                pass
+                    continue
+                ok, replacement = _save_fixer_check_displayable(d)
+                if not ok:
+                    found += 1
+                    try:
+                        entry.displayable = replacement
+                    except Exception:
+                        pass
+        return found
+
+    def _save_fixer_after_load_media_check():
+        """Колбэк config.after_load_callbacks: чистит пропавшее аудио, картинки и Movie."""
+        before = len(_save_fixer_get_missing_media())
+        audio_n = 0
+        scene_n = 0
+        try:
+            audio_n = _save_fixer_sanitize_audio_channels()
+        except Exception as exc:
+            _save_fixer_log(u"save_fixer: audio sanitize error: {0}".format(_save_fixer_to_text(exc)))
+        try:
+            scene_n = _save_fixer_sanitize_scene_lists()
+        except Exception as exc:
+            _save_fixer_log(u"save_fixer: scene_lists sanitize error: {0}".format(_save_fixer_to_text(exc)))
+        total_new = audio_n + scene_n
+        after = len(_save_fixer_get_missing_media())
+        if total_new > 0 or after > before:
+            if not _save_fixer_session_get("_save_fixer_media_notified", False):
+                _save_fixer_session_set("_save_fixer_media_notified", True)
+                notify_fn = getattr(renpy, "notify", None)
+                if callable(notify_fn):
+                    try:
+                        notify_fn(u"Save Fixer: пропущены отсутствующие медиафайлы ({0}).".format(max(total_new, after - before)))
+                    except Exception:
+                        pass
+
+    def _save_fixer_install_media_guards():
+        _save_fixer_install_audio_wrapper()
+        _save_fixer_install_image_callbacks()
+        cfg = getattr(renpy, "config", None)
+        if cfg is not None:
+            callbacks = _save_fixer_safe_cfg_get(cfg, "after_load_callbacks", None)
+            if isinstance(callbacks, list):
+                if _save_fixer_after_load_media_check not in callbacks:
+                    callbacks.append(_save_fixer_after_load_media_check)
+
     _save_fixer_install_wrapper()
+    _save_fixer_install_media_guards()
     del _save_fixer_install_wrapper
+    del _save_fixer_install_media_guards
