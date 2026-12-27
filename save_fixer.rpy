@@ -2528,6 +2528,30 @@ init python:
         if callable(orig_load) and not getattr(orig_load, "_save_fixer_wrapped", False):
             audio_mod.load = _save_fixer_make_audio_load_wrapper(orig_load)
 
+    _SAVE_FIXER_TRANSPARENT_PNG = (
+        b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01'
+        b'\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\x0bIDATx\x9cc`\x00\x02\x00'
+        b'\x00\x05\x00\x01z^\xab?\x00\x00\x00\x00IEND\xaeB`\x82'
+    )
+
+    def _save_fixer_make_missing_image_data(label_text=u""):
+        """Возвращает im.Data с прозрачным 1x1 PNG.
+        im.Data наследуется от im.ImageBase -> Displayable, поэтому безопасно работает
+        и в im.Image.load() (требует .load()), и как обычный Displayable
+        (render/visit/get_placement) в show/scene/screens/GUI-стилях.
+        """
+        disp_mod = getattr(renpy, "display", None)
+        im_mod = getattr(disp_mod, "im", None) if disp_mod is not None else None
+        data_cls = getattr(im_mod, "Data", None) if im_mod is not None else None
+        if callable(data_cls):
+            safe_part = _save_fixer_safe_ascii_name(label_text) if label_text else "missing"
+            png_name = "_save_fixer_missing_" + safe_part + ".png"
+            try:
+                return data_cls(_SAVE_FIXER_TRANSPARENT_PNG, png_name)
+            except Exception:
+                pass
+        return _save_fixer_make_missing_placeholder(label_text)
+
     def _save_fixer_make_missing_placeholder(label_text=u""):
         """Возвращает безопасный placeholder-displayable.
         В developer-режиме рисует полупрозрачную карточку с именем файла;
@@ -2596,7 +2620,7 @@ init python:
                         pass
                 name_s = _save_fixer_to_text(name)
                 _save_fixer_record_missing_media(u"image", name_s, u"missing_image_callback")
-                return _save_fixer_make_missing_placeholder(name_s)
+                return _save_fixer_make_missing_image_data(name_s)
             _sf_missing_image_cb._save_fixer_wrapped = True
             try:
                 cfg.missing_image_callback = _sf_missing_image_cb
